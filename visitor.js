@@ -4,6 +4,8 @@ window.SFVisitor = function({view,neighborhoods}) {
   const actor=$('visitor'), dock=$('visitorDock'), card=$('visitorCard'), shadow=$('visitorShadow'), stage=$('stage');
   const pen=actor.querySelector('canvas').getContext('2d');
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+  const streets=window.SFStreets, message=$('addressMessage'), choices=$('addressChoices');
+  let action=0;
   const radius=500;
   let point=null, target=null, cursor=null, held=false, pointer=null, start=null, moved=false;
   let stopsPromise=null, lastWeather=null, vehicleTick=-1;
@@ -86,8 +88,11 @@ window.SFVisitor = function({view,neighborhoods}) {
     return !!el && (stage.contains(el) || el===actor || actor.contains(el));
   }
   function position() {
+    if(R.ready) streets.draw(held,view().mode);
     if (held && cursor) {
-      target=onMap(cursor.x,cursor.y)?R.landingAt(cursor.x,cursor.y,view().mode):null;
+      const ground=onMap(cursor.x,cursor.y)?R.landingAt(cursor.x,cursor.y,view().mode):null;
+      target=streets.nearest(ground,85);
+      dock.textContent=!streets.ready?'Loading streets…':target?(target.pic?'Drop at camera':'Drop on street'):'Aim for a street';
       place(actor,cursor.x,cursor.y-gripToGround);
     }
     const p=held?target:point;
@@ -187,7 +192,10 @@ window.SFVisitor = function({view,neighborhoods}) {
     $('visitorCoord').textContent=p.lat.toFixed(5)+'°, '+p.lon.toFixed(5)+'°';
     $('visitorStops').textContent='Finding nearby stops…';
     stopData().then(rows=>{if(point===p)showStops(rows,p);}).catch(()=>{if(point===p)$('visitorStops').textContent='Stop data unavailable.';});
-    address(p).catch(()=>{});
+    if(p.address) $('visitorPlace').textContent=p.address;
+    else address(p).catch(()=>{});
+    streets.showView(p);
+    card.scrollTop=0;
     lastWeather=undefined; vehicleTick=-1; update(performance.now());
   }
   function finish(drop) {
@@ -223,6 +231,8 @@ window.SFVisitor = function({view,neighborhoods}) {
     cursor={x,y}; position();
   }
   function lift(x,y) {
+    action++; message.textContent=''; choices.replaceChildren();
+    streets.load().then(()=>{if(held)position();}).catch(()=>{if(held)message.textContent='Street locations could not load. Try again.';});
     cancelAnimationFrame(animationId);
     cursor=null; turnX=0; dragDistance=0; vx=0; vy=0; angle=0; phase=0;
     animationTime=sampleTime=performance.now();
@@ -246,10 +256,25 @@ window.SFVisitor = function({view,neighborhoods}) {
     if(Math.hypot(e.clientX-start[0],e.clientY-start[1])>4) moved=true;
     aim(e.clientX,e.clientY+gripToGround);
   }
+  async function dropHere() {
+    const landing=cursor && onMap(cursor.x,cursor.y)?R.landingAt(cursor.x,cursor.y,view().mode):null;
+    const ticket=++action;
+    if(!streets.ready && landing) {
+      finish(false); message.textContent='Loading street locations…';
+      try { await streets.load(); } catch {
+        if(ticket===action) message.textContent='Street locations could not load. Try again.';
+        return;
+      }
+      if(ticket!==action) return;
+    }
+    target=streets.nearest(landing,85);
+    message.textContent=target?'':'Choose a marked street or camera spot.';
+    finish(!!target);
+  }
   function release(e) {
     if (e.pointerId!==pointer) return;
     follow(e); pointer=null;
-    if (moved) finish(!!target);
+    if (moved) dropHere();
     else { actor.classList.remove('dragging'); defaultAim(); }
   }
   for(const el of [actor,dock]) {
@@ -263,14 +288,14 @@ window.SFVisitor = function({view,neighborhoods}) {
     e.preventDefault();e.stopImmediatePropagation();
     // A hovering mouse carries him by the crown. A second tap selects the tapped ground point.
     aim(e.clientX,e.clientY+(e.pointerType==='mouse'?gripToGround:0));
-    if(type==='pointerup') finish(!!target);
+    if(type==='pointerup') dropHere();
     if(type==='pointercancel') finish(false);
   },true);
   actor.onclick=e=>{if(e.detail===0 && !held) defaultAim();};
   window.addEventListener('keydown',e=>{
-    if (!held || pointer!==null || e.altKey || e.metaKey || e.ctrlKey) return;
+    if (e.target.closest?.('#addressForm, #addressChoices') || !held || pointer!==null || e.altKey || e.metaKey || e.ctrlKey) return;
     if (e.key==='Escape') finish(false);
-    else if(e.key==='Enter' || e.key===' ') {if(target) finish(true);}
+    else if(e.key==='Enter' || e.key===' ') {dropHere();}
     else if(e.key.startsWith('Arrow')) {
       const d=e.shiftKey?32:6, x=cursor.x+({'ArrowLeft':-d,'ArrowRight':d}[e.key]||0);
       const y=cursor.y+({'ArrowUp':-d,'ArrowDown':d}[e.key]||0);
@@ -278,7 +303,52 @@ window.SFVisitor = function({view,neighborhoods}) {
     } else return;
     e.preventDefault();e.stopImmediatePropagation();
   },true);
-  $('visitorClose').onclick=()=>{point=null;finish(false);actor.focus({preventScroll:true});};
+  $('visitorClose').onclick=()=>{action++; $('streetViewer').removeAttribute('src'); message.textContent=''; point=null;finish(false);actor.focus({preventScroll:true});};
   $('visitorMove').onclick=defaultAim;
+  function placeAddress(address) {
+    if(!R.ready) {message.textContent='The map is loading. Try again in a moment.';return;}
+    action++; choices.replaceChildren();
+    const street=streets.nearest(address,160);
+    const p={...(street || address),address:address.label};
+    const metres=Math.round(distance(address,p));
+    if(metres>5) p.heading=(360+Math.round(Math.atan2((address.lon-p.lon)*Math.cos(p.lat*Math.PI/180),address.lat-p.lat)*180/Math.PI))%360;
+    target=p; finish(true);
+    message.textContent=metres>5?'Street view spot · '+metres+' m from '+address.label:'';
+    // Frame a searched block at a readable scale; the explorer must clear both panels.
+    const zoom=Math.max(R.cam.z,3*(devicePixelRatio||1));
+    R.setView(R.cam.x,R.cam.y,zoom);
+    const [x,y]=R.llToScreen(p.lat,p.lon,0,view().mode);
+    const header=document.querySelector('header').getBoundingClientRect(), panel=card.getBoundingClientRect();
+    const coveredBy=(box)=>x>box.left-12 && x<box.right+12 && y>box.top-18 && y<box.bottom+18;
+    if(x<25 || x>innerWidth-25 || y<25 || y>innerHeight-90 || coveredBy(header) || coveredBy(panel)) {
+      const wide=innerWidth-header.right>160;
+      const destX=wide?(header.right+innerWidth)/2:innerWidth/2;
+      const destY=wide?innerHeight/2:(header.bottom+panel.top)/2;
+      const [groundX,groundY]=R.toMap(x,y), [centerX,centerY]=R.toMap(destX,destY);
+      R.setView(R.cam.x+groundX-centerX,R.cam.y+groundY-centerY,zoom);
+    }
+    position();
+  }
+  $('addressInput').addEventListener('input',()=>{action++;choices.replaceChildren();message.textContent='';});
+  $('addressForm').addEventListener('submit',async e=>{
+    e.preventDefault();
+    if(held) finish(false);
+    const ticket=++action, query=$('addressInput').value;
+    choices.replaceChildren();message.textContent='Finding address…';
+    try {
+      const [found]=await Promise.all([streets.search(query,addressTile),streets.load()]);
+      if(ticket!==action) return;
+      if(found.length===1) {placeAddress(found[0]);return;}
+      if(!found.length) {message.textContent='No matching San Francisco address in this map area.';return;}
+      message.textContent='Choose an address.';
+      for(const match of found) {
+        const b=document.createElement('button');b.type='button';b.textContent=match.label;
+        b.onclick=()=>placeAddress(match);choices.append(b);
+      }
+    } catch(err) {
+      if(ticket===action) message.textContent=err.message==='Enter a house number and street.'?err.message:'Address data could not load. Try again.';
+    }
+  });
+
   return {update};
 };

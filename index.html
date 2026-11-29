@@ -100,16 +100,70 @@
     #labels span { font-size: 9px; line-height: 12px; padding: 0 3px; }
     header { padding: 6px 9px 7px; } #summary { font-size: 13px; }
   }
+  header.card {
+    --paper: #fff4d6; --panelInk: #283c47; --panelEdge: #324c58; --band: #426c77; --bandInk: #fff4d6;
+    --tile: #f4dfb1; --shine: #fff9e7; --shade: #b89969; --active: #9ed6bd;
+    background: var(--paper); color: var(--panelInk); border: 0; border-radius: 0; backdrop-filter: none;
+    box-shadow: -2px 0 var(--panelEdge), 2px 0 var(--panelEdge), 0 -2px var(--panelEdge), 0 2px var(--panelEdge), 3px 4px #18262c6b;
+    padding: 0 10px 8px; z-index: 2;
+  }
+  body.dark header {
+    --paper: #242f48; --panelInk: #edf0e4; --panelEdge: #657794; --band: #354963; --bandInk: #fff0c4;
+    --tile: #35435c; --shine: #657692; --shade: #182438; --active: #507769;
+  }
+  header .heading { background: var(--band); color: var(--bandInk); margin: 0 -10px 5px; padding: 5px 9px;
+    border-bottom: 2px solid var(--panelEdge); gap: 5px; }
+  header h1 { width: 192px; height: 22px; flex-shrink: 1; background: url('panel-title.png') left center/contain no-repeat;
+    image-rendering: pixelated; overflow: hidden; color: transparent; white-space: nowrap; }
+  header #now, header #scanLegend { color: var(--panelInk); font-size: 12px; }
+  header .views {gap: 6px}
+  header .view-button, header #transport button, header #speed, header #addressForm button {
+    border: 1px solid var(--panelEdge); border-radius: 0; background: var(--tile); color: var(--panelInk);
+    box-shadow: inset 1px 1px var(--shine), inset -2px -2px var(--shade); font: bold 12px/1.25 ui-monospace, monospace;
+    padding: 5px 8px; cursor: pointer; }
+  header .view-button[aria-pressed="true"], header #goLive[aria-pressed="true"] {
+    background: var(--active); color: var(--panelInk); box-shadow: inset 2px 2px var(--shade); }
+  header #speed { padding: 2px; height: 28px; }
+  header #speed option { background: var(--paper); color: var(--panelInk); }
+  header #scrub { appearance: none; background: transparent; height: 26px; cursor: pointer; }
+  header #scrub::-webkit-slider-runnable-track { height: 7px; border: 1px solid var(--panelEdge); background: var(--shade); }
+  header #scrub::-moz-range-track { height: 5px; border: 1px solid var(--panelEdge); background: var(--shade); }
+  header #scrub::-webkit-slider-thumb { appearance: none; width: 12px; height: 17px; margin-top: -6px; background: var(--active);
+    border: 2px solid var(--panelEdge); border-radius: 0; box-shadow: inset 1px 1px var(--shine); }
+  header #scrub::-moz-range-thumb { width: 9px; height: 14px; background: var(--active); border: 2px solid var(--panelEdge); border-radius: 0; }
+  header :focus-visible { outline: 2px solid #d98d38; outline-offset: 2px; }
+  header .readout { height: 3.4em; }
+  #addressForm { display: flex; gap: 5px; border-top: 1px solid var(--shade); padding-top: 6px; }
+  #addressInput { flex: 1; min-width: 0; box-sizing: border-box; padding: 5px 7px; border-radius: 0; color: var(--panelInk);
+    background: var(--paper); border: 1px solid var(--panelEdge); box-shadow: inset 1px 1px var(--shade); font: inherit; }
+  #addressInput::placeholder { color: var(--panelInk); opacity: .72; }
+  #addressMessage:not(:empty) { margin: 5px 0 0; font-size: 12px; }
+  #addressChoices { max-height: min(23vh,120px); overflow-y: auto; }
+  #addressChoices button { display: block; width: 100%; padding: 6px; text-align: left; font: inherit;
+    color: var(--panelInk); background: var(--paper); border: 0; border-bottom: 1px solid var(--shade); cursor: pointer; }
+  #streetGuide { position: fixed; inset: 0; pointer-events: none; }
+  #visitorCard { width: min(370px,calc(100vw - 116px)); max-height: min(54vh,428px); }
+  #streetViewer { display: block; box-sizing: border-box; width: 100%; height: 200px; margin-top: 6px; border: 1px solid var(--soft); background: #394b53; }
+  #streetActions { display: flex; gap: 10px; justify-content: space-between; align-items: baseline; margin: 5px 0; }
+  #streetActions a, #streetActions button { font: inherit; color: inherit; }
+  #streetActions button { border: 0; padding: 0; text-decoration: underline; }
+  @media (max-width: 560px) {
+    #visitorCard { bottom: 98px; width: calc(100vw - 20px); max-height: min(44vh,350px); }
+    header .view-button { padding: 5px 6px; }
+  }
 </style>
 </head>
 <body>
 <div id="stage"><canvas id="map"></canvas><div id="labels"></div><div id="tip"></div></div>
+<canvas id="streetGuide" aria-hidden="true" hidden></canvas>
 <span id="visitorShadow" hidden></span>
 <button id="visitorDock" class="card" tabindex="-1" aria-hidden="true">Drag to explore</button>
 <button id="visitor" aria-label="Pick up the explorer" title="Drag onto the map, or tap and choose a spot"><canvas width="28" height="32"></canvas></button>
 <section id="visitorCard" class="card" aria-label="Selected location" hidden>
   <button type="button" id="visitorClose" aria-label="Put the explorer away">×</button>
   <h2 id="visitorPlace"></h2><div id="visitorCondition"></div><p id="visitorCoord"></p>
+  <iframe id="streetViewer" title="Google Street View nearby" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>
+  <div id="streetActions"><a id="streetLink" target="_blank" rel="noopener">Open Google Maps ↗</a><button id="streetAlternative" type="button" hidden>Exact camera photo</button></div>
   <div id="visitorStops"></div><p id="visitorVehicles"></p><button id="visitorMove" type="button">Move explorer</button>
 </section>
 <header class="card">
@@ -126,6 +180,8 @@
   <div class="readout"><p id="summary">Reading the satellite…</p>
   <p id="scanLegend" hidden>Colder −60 °C <i aria-hidden="true"></i> +25 °C warmer</p>
   <p id="radarLegend" hidden>Weak <i aria-hidden="true"></i> strong · rain starts at 13 dBZ</p></div>
+  <form id="addressForm" role="search"><input id="addressInput" type="search" aria-label="Street address on the map" placeholder="Find a street address" autocomplete="street-address" required><button type="submit">Drop here</button></form>
+  <div id="addressMessage" role="status"></div><div id="addressChoices"></div>
 </header>
 <p id="credits" class="card">Map drawn from © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors and
   <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Mapzen terrain tiles</a>. Fog and sun from NOAA GOES-18 scan files; rain from NOAA MRMS radar. Transit positions and Muni route lines from 511 SF Bay via Catenary Maps.
@@ -146,8 +202,9 @@
 <script src="weather.js?v=790e32738488"></script>
 <script src="transit.js?v=239ae9556677"></script>
 <script src="routes.js?v=239ae9556677"></script>
-<script src="render.js?v=f34399be791f"></script>
-<script src="visitor.js?v=3e53b1c029f3"></script>
+<script src="render.js?v=623cceaca44a"></script>
+<script src="streets.js?v=feacff94869e"></script>
+<script src="visitor.js?v=1fb0179755ff"></script>
 <script src="app.js?v=ae72b1d0a09e"></script>
 </body>
 </html>
