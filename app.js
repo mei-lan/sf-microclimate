@@ -51,6 +51,7 @@
   }
   const fmt = d => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   let elev = 0, current = null, liveFrame = null, mode = '';
+  let stepsBeforeLive = 0;
   let historyOpen = false, frames = [], frameIndex = 0, generation = 0, timer = 0, playing = false;
   const visitor=window.SFVisitor({view:()=>({w:current,elev,mode}),neighborhoods:HOODS});
   const decoded = new Map();
@@ -153,8 +154,11 @@
         }
       }
       liveFrame = w;
-      if (w.live && !historyOpen) refreshRecent();
-      if (!historyOpen || !current) showFrame(w);
+      if (w.live && !historyOpen) {
+        updateTimeline();
+        refreshRecent();
+      }
+      if (!historyOpen) showFrame(w);
     } catch (e) {
       if (!historyOpen) $('summary').textContent = 'Live data did not load (' + e.message + '). Retrying in a minute.';
       setTimeout(refresh, 60000);
@@ -270,12 +274,15 @@
     if (!scene && frames.length && !ev.shiftKey && (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight')) {
       ev.preventDefault();
       stopPlayback();
-      const position = historyOpen ? frameIndex : frames.length;
-      const index = Math.max(0, Math.min(frames.length, position + (ev.key === 'ArrowRight' ? 1 : -1)));
-      if (index !== position) {
+      const direction = ev.key === 'ArrowRight' ? 1 : -1;
+      if (historyOpen) {
+        const index = Math.max(0, frameIndex + direction);
         if (index === frames.length) leaveHistory();
-        else if (!historyOpen) latestBeforeLive();
-        else selectFrame(index);
+        else if (index !== frameIndex) selectFrame(index);
+      } else {
+        const steps = stepsBeforeLive - direction;
+        if (steps > 0) stepFromLive(steps);
+        else if (steps === 0) leaveHistory();
       }
       return;
     }
@@ -417,30 +424,35 @@
 
   async function selectFrame(index) {
     const ticket = ++generation, ref = frames[index];
+    stepsBeforeLive = 0;
     historyOpen = true;
     $('goLive').setAttribute('aria-pressed', 'false');
     frameIndex = index;
     $('scrub').value = index;
     const stamp = scanTime.format(new Date(ref.slot));
     $('scrub').setAttribute('aria-valuetext', stamp);
-    if (ref.direct && !decoded.has(ref.sat)) $('historyStatus').textContent='Reading NOAA scan…';
+    $('historyStatus').textContent = 'Loading ' + stamp + '…';
     try {
       const entry = await observation(ref);
       if (ticket !== generation) return;
-      const predecessor = frames[index-1];
-      const [w, previous] = await Promise.all([
-        decodeScan(entry),
-        predecessor ? observation(predecessor).then(decodeScan).catch(() => null) : null,
-      ]);
+      const w = await decodeScan(entry);
       if (ticket !== generation) return;
-      if (!w.motion && previous) w.motion = WX.scanMotion(previous,w);
       showFrame(w);
       last = 0;
       updateFiles({...entry,cloudTop:w.cloudTop});
       const newest = new Date(frames[frames.length-1].slot);
       const stale = Date.now() - newest > 90 * 60000;
-      $('historyStatus').textContent = 'Last 24 h · ' + (isRapid(ref) ? '1 min scan' : '5 min scan')
+      $('historyStatus').textContent = stamp + ' · ' + (isRapid(ref) ? '1 min scan' : '5 min scan')
         + (stale ? ' · archive ends ' + scanTime.format(newest) : '');
+      // The preceding scan supplies animation only. Draw the selection as soon as it is ready.
+      const predecessor = frames[index - 1];
+      if (predecessor && !w.motion) {
+        observation(predecessor).then(decodeScan).then(previous => {
+          if (generation !== ticket || current !== w) return;
+          w.motion = WX.scanMotion(previous, w);
+          if (w.motion) R.setWeather(w);
+        }).catch(() => {});
+      }
       if (playing) {
         if (!originClock) resetPlaybackClock();
         const ahead = frames[Math.min(index + 3, frames.length - 1)];
@@ -455,6 +467,7 @@
   }
 
   function leaveHistory() {
+    stepsBeforeLive = 0;
     historyOpen = false; generation++;
     stopPlayback();
     $('goLive').setAttribute('aria-pressed', 'true');
@@ -477,7 +490,14 @@
     const cutoff = liveFrame?.tSat ? +liveFrame.tSat - 1000 : Infinity;
     const merged = published.concat(recent.filter(f=>f.ms>end))
       .filter(f=>Date.parse(f.sat || f.slot)<cutoff);
-    if (!merged.length) return;
+    if (!merged.length) {
+      frames = [];
+      if (published.length) $('historyStatus').textContent = 'No earlier observations available';
+      $('scrub').max = $('scrub').value = 0;
+      $('scrub').setAttribute('aria-valuetext', 'Live');
+      $('scrub').disabled = $('play').disabled = true;
+      return;
+    }
     const endMinute = Math.floor(merged.at(-1).ms/60000);
     frames = merged.filter(f=>Math.floor(f.ms/60000)>=endMinute-1440);
     const rapid=frames.some(isRapid), regional=frames.some(f=>!isRapid(f));
@@ -511,13 +531,19 @@
     });
     return recentJob;
   }
-  async function latestBeforeLive() {
-    const ticket=++generation;
+  async function stepFromLive(steps) {
+    const ticket = ++generation;
+    stepsBeforeLive = steps;
     if (liveFrame?.tSat - frames.at(-1)?.ms > 75000) {
-      $('historyStatus').textContent='Checking recent scans…';
+      $('scrub').value = Math.max(0, frames.length - steps);
+      const pending = steps === 1 ? '1 observation back' : steps + ' observations back';
+      $('scrub').setAttribute('aria-valuetext', pending);
+      $('historyStatus').textContent = 'Checking recent scans · ' + pending;
       await refreshRecent();
     }
-    if (ticket===generation && !historyOpen && frames.length) selectFrame(frames.length-1);
+    if (ticket !== generation) return;
+    stepsBeforeLive = 0;
+    if (frames.length) selectFrame(Math.max(0, frames.length - steps));
   }
 
   let loadingArchive = false;
@@ -566,7 +592,7 @@
     stopPlayback();
     const index = Number($('scrub').value);
     if (index === frames.length) leaveHistory();
-    else if (!historyOpen && index===frames.length-1) latestBeforeLive();
+    else if (!historyOpen && index === frames.length - 1) stepFromLive(1);
     else selectFrame(index);
   };
   try { $('speed').value = localStorage.getItem('sf-playback-speed') || '1'; } catch (_) {}
