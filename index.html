@@ -151,6 +151,16 @@
     #visitorCard { bottom: 98px; width: calc(100vw - 20px); max-height: min(44vh,350px); }
     header .view-button { padding: 5px 6px; }
   }
+  #mapPanel > summary { min-height: 44px; box-sizing: border-box; list-style: none; cursor: pointer; }
+  #mapPanel > summary::-webkit-details-marker { display: none; }
+  #mapPanel > summary::after { content: ""; width: 7px; height: 7px; margin: 0 5px 4px 12px;
+    border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+  #mapPanel[open] > summary::after { margin-bottom: -4px; transform: rotate(225deg); }
+  #mapPanel > summary:focus-visible { outline-offset: -3px; }
+  header.card:has(#mapPanel:not([open])) { width: min(182px, calc(100vw - 20px)); padding-bottom: 0; }
+  #mapPanel:not([open]) > summary { margin-bottom: 0; border-bottom: 0; }
+  .observationHeading { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 4px; }
+  .observationHeading .views { margin-left: auto; }
   #startup:not([hidden]) { position: fixed; inset: 0; z-index: 5; display: grid; place-items: center;
     pointer-events: none; background: radial-gradient(ellipse at 50% 46%, #30475c, #182739 72%);
     color: #fff2cf; }
@@ -191,8 +201,9 @@
   <div id="visitorStops"></div><p id="visitorVehicles"></p><button id="visitorMove" type="button">Move explorer</button>
 </section>
 <header class="card">
-  <div class="heading"><h1>San Francisco</h1><span class="views"><button class="view-button" type="button" id="satellite" aria-controls="map" aria-pressed="false" hidden>Satellite</button><button class="view-button" type="button" id="radar" aria-controls="map" aria-pressed="false" hidden>Radar</button></span></div>
-  <p id="now">&nbsp;</p>
+  <details id="mapPanel" open>
+  <summary class="heading" aria-label="San Francisco map controls"><h1>San Francisco</h1></summary>
+  <div class="observationHeading"><p id="now">&nbsp;</p><span class="views"><button class="view-button" type="button" id="satellite" aria-controls="map" aria-pressed="false" hidden>Satellite</button><button class="view-button" type="button" id="radar" aria-controls="map" aria-pressed="false" hidden>Radar</button></span></div>
   <section id="timeline" aria-label="24-hour weather history">
     <div id="transport"><button type="button" id="play" disabled>Play</button>
       <input id="scrub" type="range" aria-label="Observation time" aria-keyshortcuts="ArrowLeft ArrowRight" title="← Previous observation · → Next observation" min="0" max="0" value="0" disabled>
@@ -206,7 +217,27 @@
   <p id="radarLegend" hidden>Weak <i aria-hidden="true"></i> strong · rain starts at 13 dBZ</p></div>
   <form id="addressForm" role="search"><input id="addressInput" type="search" aria-label="Street address on the map" placeholder="Find a street address" autocomplete="street-address" required><button type="submit">Drop here</button></form>
   <div id="addressMessage" role="status"></div><div id="addressChoices"></div>
+  </details>
 </header>
+<script>
+(() => {
+  const panel = document.getElementById('mapPanel');
+  const compact = matchMedia('(max-width: 700px), (pointer: coarse) and (max-height: 500px)');
+  const key = 'sf-map-panel-open';
+  let preference = null;
+  try { preference = localStorage.getItem(key); } catch (_) {}
+  function applyLayout() {
+    panel.open = preference === null ? !compact.matches : preference === 'true';
+  }
+  applyLayout();
+  compact.addEventListener('change', applyLayout);
+  // The native summary handles taps, Enter and Space. Save only an explicit choice.
+  panel.querySelector('summary').addEventListener('click', () => {
+    preference = String(!panel.open);
+    try { localStorage.setItem(key, preference); } catch (_) {}
+  });
+})();
+</script>
 <p id="credits" class="card">Map drawn from © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors and
   <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Mapzen terrain tiles</a>. Fog and sun from NOAA GOES-18 scan files; rain from NOAA MRMS radar. Transit positions and Muni route lines from 511 SF Bay via Catenary Maps.
   Stop locations and routes from agency GTFS feeds via <a href="https://mobilitydatabase.org/">Mobility Database</a> and 511 via Catenary.
