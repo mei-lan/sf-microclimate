@@ -175,7 +175,7 @@
       <select id="speed" aria-label="Playback speed" title="Playback speed"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="24">24×</option></select>
       <button type="button" id="goLive" aria-pressed="true">Live</button></div>
     <div class="timeMeta"><p id="historyStatus">Last 24 h · loading observations…</p>
-    <details id="files" hidden><summary>Source files</summary><div id="fileLinks"></div></details></div>
+    <details id="files" hidden><summary>Source files</summary><div id="fileLinks"><div id="weatherFiles"></div><a href="https://cdip.ucsd.edu/m/products/sea_swell/?stn=142p1" target="_blank" rel="noopener">San Francisco Bar buoy</a><span id="swellReading"></span></div></details></div>
   </section>
   <div class="readout"><p id="summary">Reading the satellite…</p>
   <p id="scanLegend" hidden>Colder −60 °C <i aria-hidden="true"></i> +25 °C warmer</p>
@@ -186,7 +186,7 @@
 <p id="credits" class="card">Map drawn from © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors and
   <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Mapzen terrain tiles</a>. Fog and sun from NOAA GOES-18 scan files; rain from NOAA MRMS radar. Transit positions and Muni route lines from 511 SF Bay via Catenary Maps.
   Stop locations and routes from agency GTFS feeds via <a href="https://mobilitydatabase.org/">Mobility Database</a> and 511 via Catenary.
-  Recent satellite files are read with <a href="https://github.com/usnistgov/h5wasm">NIST h5wasm</a>. Nearby addresses from <a href="https://data.sfgov.org/d/3mea-di5p">DataSF</a>. Address search also uses the <a href="https://geocoding.geo.census.gov/geocoder/Geocoding_Services_API.html">US Census Geocoder</a>. Street drop points use <a href="https://www.openstreetmap.org/copyright">OpenStreetMap data (ODbL)</a> and <a href="https://panoramax.fr/en">Panoramax</a> camera positions. Google Street View shows nearby available imagery. Water glints follow <a href="https://tidesandcurrents.noaa.gov/noaacurrents/predictions.html?id=SFB1203_18">NOAA tidal-current predictions</a> interpolated between stations for the displayed time. Motion is exaggerated. Shoreline foam is decorative. The fog layer requires a liquid cloud top at or below 1,500 m above sea level and a matching infrared or daylight signal. The map draws low clouds at an assumed height over the terrain.</p>
+  Recent satellite files are read with <a href="https://github.com/usnistgov/h5wasm">NIST h5wasm</a>. Nearby addresses from <a href="https://data.sfgov.org/d/3mea-di5p">DataSF</a>. Address search also uses the <a href="https://geocoding.geo.census.gov/geocoder/Geocoding_Services_API.html">US Census Geocoder</a>. Street drop points use <a href="https://www.openstreetmap.org/copyright">OpenStreetMap data (ODbL)</a> and <a href="https://panoramax.fr/en">Panoramax</a> camera positions. Google Street View shows nearby available imagery. Water glints follow <a href="https://tidesandcurrents.noaa.gov/noaacurrents/predictions.html?id=SFB1203_18">NOAA tidal-current predictions</a> interpolated between stations for the displayed time. Motion is exaggerated. Ocean Beach breakers follow the period and direction of swell measured by the <a href="https://cdip.ucsd.edu/m/products/sea_swell/?stn=142p1">Scripps San Francisco Bar buoy</a>. Crest spacing and nearshore bending are approximate. The fog layer requires a liquid cloud top at or below 1,500 m above sea level and a matching infrared or daylight signal. The map draws low clouds at an assumed height over the terrain.</p>
 <div id="zoom" class="card" role="group" aria-label="Map zoom"><button id="zoomOut" aria-label="Zoom out">−</button><button id="zoomIn" aria-label="Zoom in">+</button></div>
 <footer>
   <span id="src" class="card">&nbsp;</span>
@@ -203,9 +203,10 @@
 <script src="transit.js?v=239ae9556677"></script>
 <script src="routes.js?v=239ae9556677"></script>
 <script src="currents.js?v=210f1dd52e79"></script>
-<script src="render.js?v=ef0519239334"></script>
+<script src="swell.js?v=c3652e85fc1e"></script>
+<script src="render.js?v=bab909fa7d92"></script>
 <script src="streets.js?v=fb31b1e85925"></script>
 <script src="visitor.js?v=ba4aea9eb89d"></script>
-<script src="app.js?v=057486735d45"></script>
+<script src="app.js?v=4da9c1c29a5d"></script>
 </body>
 </html>

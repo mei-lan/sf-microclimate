@@ -206,6 +206,7 @@
 
   // ---- frame loop ---------------------------------------------------------------------------
   let last = 0, lastInput = 0, lastSkyKey = '';
+  let shownSwell;
   function loop(ms) {
     requestAnimationFrame(loop);
     const busy = ms - lastInput < 400;
@@ -213,6 +214,12 @@
     last = ms;
     const info = R.frame(still ? Number(still) : ms / 1000, clock(), mode);
     if (!info) return;
+    if (info.swell!==shownSwell) {
+      shownSwell=info.swell;
+      $('swellReading').textContent=shownSwell
+        ? 'Swell from '+Math.round(shownSwell.from)+'° · '+shownSwell.period.toFixed(1)+' s · '+scanTime.format(shownSwell.end)
+        : 'No recent swell reading for this frame';
+    }
     visitor.update(ms);
     placeLabels();
     const key = Math.round(info.sun.elev * 4) + '/' + Math.round(info.overcast * 10) + '/' + Math.round(info.fog * 10);
@@ -339,7 +346,7 @@
   }
 
   function updateFiles(entry) {
-    const links = $('fileLinks');
+    const links = $('weatherFiles');
     links.replaceChildren();
     const add = (label, url) => {
       const link = document.createElement('a');

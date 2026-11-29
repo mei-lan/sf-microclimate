@@ -99,6 +99,10 @@
       water[j*NC+i] = L1.meta[(y*W1+x)*4+1] & 128;
     }
     tidalField = window.SFCurrents.createField(M,water);
+    oceanBeach = window.SFSwell.beach(M,(u,v)=>{
+      const [x,y]=groundXY(u,v);
+      return L1.meta[(Math.floor(y)*W1+Math.floor(x))*4+1] & 128;
+    });
   }
 
   // ---- geometry ------------------------------------------------------------------
@@ -307,9 +311,9 @@
     canvas.width = bw; canvas.height = bh;
   }
 
-  let tidalField;
+  let tidalField, oceanBeach;
   const SHADE = [0.78, 0.83, 0.92], WET = [0.90, 0.92, 0.95];
-  function drawGround(out, g, t) {
+  function drawGround(out, g, t, swell) {
     const Lw = W1 * S, Lh = H1 * S, OXs = OX1 * S, TOPs = TOP1 * S, halfTW = 4 * S, halfTH = 2 * S;
     const sh = [lerp(1, SHADE[0], g.day), lerp(1, SHADE[1], g.day), lerp(1, SHADE[2], g.day)];
     const mul = g.mul, sky = g.sky, lightsOn = g.lights * 255, deck = (deck1() + 3) * S;
@@ -351,6 +355,16 @@
         hbuf[k] = hgt; mbuf[k] = mat | ((m1 & 0x40) >> 2);     // +16: part of something tall
         // where on the ground is this pixel, and what is the weather there
         const a = (X + 0.5 - OXs) / halfTW, bb = (Y + hgt + 0.5 - TOPs) / halfTH;
+        let surf=-1;
+        if (swell && hgt===0 && (mat===MAT.WATER || mat===MAT.FOAM)) {
+          surf=oceanBeach((bb+a)/2,(bb-a)/2,t,swell,S);
+          if (surf>=0) {
+            // Leave a thin wash on the wet edge between incoming whitecaps.
+            if (mat===MAT.FOAM) { r=113; gg=169; b=187; }
+            surf=Math.floor(surf*6+BAYER[(Y&3)*4+(X&3)])/6;
+            r=lerp(r,238,surf); gg=lerp(gg,248,surf); b=lerp(b,244,surf);
+          }
+        }
         if (anyShade && mat !== MAT.SKIRT) {
           const fu = clamp(a + bb - 0.5, 0, SG - 1.001), fv = clamp(bb - a - 0.5, 0, SG - 1.001);
           const i0 = fu | 0, j0 = fv | 0, tx = fu - i0, ty = fv - j0, q = j0 * SG + i0;
@@ -362,7 +376,7 @@
           if (wv > 0.02) { r += (lerp(r * WET[0], 120, 0.3) - r) * wv; gg += (lerp(gg * WET[1], 130, 0.3) - gg) * wv; b += (lerp(b * WET[2], 152, 0.3) - b) * wv; }
         }
         r *= mul[0]; gg *= mul[1]; b *= mul[2];
-        if (mat === MAT.FOAM) {
+        if (mat === MAT.FOAM && surf<0) {
           if (hash((X / S) | 0, (Y / S) | 0, blink) < 0.4) { r *= 0.82; gg *= 0.92; b *= 0.97; }
         } else if (lightsOn > 0 && mat >= MAT.WINDOW && mat <= MAT.WHITE) {
           if (mat === MAT.BEACON) { if (beacon) { r = 255; gg = 70; b = 60; } }
@@ -979,10 +993,11 @@
     const fx = cam.x * S - vw / (2 * artPx), fy = cam.y * S - vh / (2 * artPx);
     ax0 = Math.floor(fx); ay0 = Math.floor(fy);
     const sp = WX.sun(when, (M.N + M.S) / 2, (M.E + M.W) / 2), g = grade(sp.elev), out = img.data;
+    const swell=window.SFSwell.at(wx.tSat || wx.time || when);
     if (source) {
       drawScan(source);
     } else {
-      drawGround(out, g, tSec);
+      drawGround(out, g, tSec, swell);
       drawWaterMotion(out, tSec, wx.tSat || wx.time || when);
       drawFog(out, g);
       drawRain(out, g, tSec);
@@ -994,7 +1009,7 @@
     st.width = (bw * artPx / dpr) + 'px'; st.height = (bh * artPx / dpr) + 'px';
     st.transform = `translate(${((ax0 - fx) * artPx / dpr).toFixed(2)}px,${((ay0 - fy) * artPx / dpr).toFixed(2)}px)`;
     if (frameNo % 30 === 0) evict();
-    return { sun: sp, sky: g.sky, level: S, overcast, fog: coverage, night: g.night };
+    return { swell, sun: sp, sky: g.sky, level: S, overcast, fog: coverage, night: g.night };
   }
 
   /* What is under a point of the canvas box (CSS px): the ground position, and a vehicle if one is close. */
