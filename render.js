@@ -409,10 +409,11 @@
 
   // Short-lived glints mark the flow. Seed them in map coordinates so panning
   // doesn't drag the water with the camera. Clip every pixel under boats and land.
+  const currentMotionScale = 3;
   function drawWaterMotion(out, t, when) {
     tidalField.update(when);
     const detail=Math.sqrt(S), spacing=Math.round(12*detail);
-    const margin=spacing*4;
+    const margin=spacing*4*currentMotionScale;
     function glint(x,y,strength) {
       const bx=x-ax0, by=y-ay0;
       if (bx<0 || by<0 || bx>=bw || by>=bh) return;
@@ -433,7 +434,7 @@
         const period=5+hash(i,j,63)*3, phase=(t/period+hash(i,j,64))%1;
         const strength=Math.min(1,phase*5,(1-phase)*5)*(0.45+0.55*hash(i,j,65));
         // At slack or with no prediction the glint just brightens and fades in place.
-        const age=(phase-0.5)*period*detail;
+        const age=(phase-0.5)*period*detail*currentMotionScale;
         const px=Math.round(x+age*vx), py=Math.round(y+age*vy);
         glint(px,py,strength);
         if (S>1) glint(px+1,py,strength*0.7);

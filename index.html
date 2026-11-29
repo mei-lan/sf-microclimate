@@ -49,7 +49,7 @@
   #now { margin: 2px 0 0; color: var(--soft); }
   #summary { margin: 5px 0 0; font-size: 14px; }
 
-  #summary b { font-weight: 700; }
+  .readout:has(#summary:empty) { display: none; }
   #labels span { position: absolute; transform: translate(-50%, -50%); pointer-events: none; font-size: 10px; line-height: 14px;
                  letter-spacing: .08em; text-transform: uppercase; padding: 0 4px; border-radius: 2px; color: var(--ink);
                  background: var(--card); white-space: nowrap; box-shadow: 0 0 0 1px rgba(29, 42, 58, .14); }
@@ -212,7 +212,7 @@
     <div class="timeMeta"><p id="historyStatus">Last 24 h · loading observations…</p>
     <details id="files" hidden><summary>Source files</summary><div id="fileLinks"><div id="weatherFiles"></div><a href="https://cdip.ucsd.edu/m/products/sea_swell/?stn=142p1" target="_blank" rel="noopener">San Francisco Bar buoy</a><span id="swellReading"></span></div></details></div>
   </section>
-  <div class="readout"><p id="summary">Reading the satellite…</p>
+  <div class="readout"><p id="summary"></p>
   <p id="scanLegend" hidden>Colder −60 °C <i aria-hidden="true"></i> +25 °C warmer</p>
   <p id="radarLegend" hidden>Weak <i aria-hidden="true"></i> strong · rain starts at 13 dBZ</p></div>
   <form id="addressForm" role="search"><input id="addressInput" type="search" aria-label="Street address on the map" placeholder="Find a street address" autocomplete="street-address" required><button type="submit">Drop here</button></form>
@@ -259,9 +259,9 @@
 <script src="routes.js?v=239ae9556677"></script>
 <script src="currents.js?v=210f1dd52e79"></script>
 <script src="swell.js?v=c3652e85fc1e"></script>
-<script src="render.js?v=af7b1ee539ed"></script>
+<script src="render.js?v=1e3adce9eac6"></script>
 <script src="streets.js?v=fb31b1e85925"></script>
 <script src="visitor.js?v=ba4aea9eb89d"></script>
-<script src="app.js?v=f0a34070b4a9"></script>
+<script src="app.js?v=67de6614e085"></script>
 </body>
 </html>

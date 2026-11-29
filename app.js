@@ -1,4 +1,4 @@
-/* Page glue: camera gestures, labels, the text summary, live refresh and the preview scenes. */
+/* Page glue: camera gestures, labels, live refresh and the preview scenes. */
 (function () {
   'use strict';
   const R = window.SFRENDER, WX = window.SFWX, T = window.SFTRANSIT;
@@ -60,26 +60,6 @@
     hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
   });
 
-  function describe() {
-    const groups = {};
-    for (const [name, lat, lon] of HOODS) {
-      const c = R.conditionAt(lat, lon, elev);
-      (groups[c] = groups[c] || []).push(name);
-    }
-    // smallest group first; the biggest is simply "everywhere else"
-    const kinds = Object.keys(groups).sort((p, q) => groups[p].length - groups[q].length);
-    if (kinds.length === 1) {
-      const k = kinds[0];
-      return k === 'sun' ? '<b>Sun</b> across the city.' : k === 'clear' ? '<b>Clear</b> night across the city.'
-        : `<b>${WORD[k]}</b> across the city.`;
-    }
-    return kinds.map((k, n) => {
-      const g = groups[k];
-      if (n === kinds.length - 1) return `<b>${WORD[k]}</b> everywhere else`;
-      return `<b>${WORD[k]}</b> in ` + g.slice(0, 3).join(', ') + (g.length > 3 ? ` and ${g.length - 3} more` : '');
-    }).join(' · ') + '.';
-  }
-
   function label(w) {
     const d = realClock(), sf = { timeZone: 'America/Los_Angeles' };
     const stale = w.live && Date.now()-w.tSat > SFRECENT.maxAge(w.sector);
@@ -102,7 +82,7 @@
       $('now').textContent = w.tRadar ? scanTime.format(w.tRadar) : 'Scan time unavailable';
       $('summary').textContent = w.radarSource + (w.radarImage.hasEcho ? '' : ' · No echoes in view');
     } else {
-      $('summary').innerHTML = describe();
+      $('summary').textContent = '';
     }
     const parts = [], now = new Date();
     if (w.live || w.archived) {
