@@ -15,6 +15,15 @@
   .card { background: var(--card); border-radius: 6px; backdrop-filter: blur(3px); box-shadow: 0 0 0 1px rgba(29, 42, 58, .14); }
   header { position: fixed; left: 10px; top: 10px; max-width: min(520px, calc(100vw - 20px)); box-sizing: border-box; padding: 8px 12px 9px; }
   h1 { font-size: 15px; letter-spacing: .14em; text-transform: uppercase; margin: 0; }
+  .heading { display: flex; align-items: center; gap: 18px; justify-content: space-between; }
+  #satellite { font: inherit; color: var(--ink); border: 1px solid var(--soft); border-radius: 20px;
+    background: transparent; padding: 3px 9px; cursor: pointer; position: relative; }
+  #satellite::after { content: ""; position: absolute; inset: -9px 0; }
+  #satellite[aria-pressed="true"] { color: var(--card); background: var(--ink); border-color: var(--ink); }
+  #satellite:focus-visible { outline: 2px solid #e7a844; outline-offset: 3px; }
+  #scanLegend { margin: 5px 0 0; color: var(--soft); font-size: 12px; }
+  #scanLegend i { display: inline-block; vertical-align: middle; width: 54px; height: 8px; margin: 0 3px;
+    background: linear-gradient(to right, white, black); border: 1px solid #888; }
   #now { margin: 2px 0 0; color: var(--soft); }
   #summary { margin: 5px 0 0; font-size: 14px; }
   #summary b { font-weight: 700; }
@@ -45,9 +54,10 @@
 <body>
 <div id="stage"><canvas id="map"></canvas><div id="labels"></div><div id="tip"></div></div>
 <header class="card">
-  <h1>San Francisco</h1>
+  <div class="heading"><h1>San Francisco</h1><button type="button" id="satellite" aria-controls="map" aria-pressed="false" hidden>Satellite</button></div>
   <p id="now">&nbsp;</p>
   <p id="summary">Reading the satellite…</p>
+  <p id="scanLegend" hidden>Colder −60 °C <i aria-hidden="true"></i> +25 °C warmer</p>
 </header>
 <p id="credits" class="card">Map drawn from © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors and
   <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Mapzen terrain tiles</a>. Fog and sun from NOAA GOES-18 imagery
@@ -63,10 +73,10 @@
 <script src="luts.js?v=20261128210236"></script>
 <script src="replay.js?v=20261128210236"></script>
 <script src="replay-rain.js?v=20261128210236"></script>
-<script src="weather.js?v=20261128210236"></script>
+<script src="weather.js?v=bef010641968"></script>
 <script src="transit.js?v=20261128210236"></script>
 <script src="routes.js?v=20261128210236"></script>
-<script src="render.js?v=ad7f4afdc4a6"></script>
-<script src="app.js?v=20261128210236"></script>
+<script src="render.js?v=f4fcf5b44247"></script>
+<script src="app.js?v=364a6548e7a6"></script>
 </body>
 </html>

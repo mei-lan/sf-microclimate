@@ -92,6 +92,7 @@
     }
     L1 = { base, meta };
     buildPuffs();
+    buildShoreline();
   }
 
   // ---- geometry ------------------------------------------------------------------
@@ -144,9 +145,9 @@
     if (xi < 0 || yi < 0 || xi >= W1 || yi >= H1) return 0;
     return L1.meta[(yi * W1 + xi) * 4 + 2];
   }
-  function llToScreen(lat, lon, lift) {
+  function llToScreen(lat, lon, lift, satellite) {
     const [u, v] = llToUV(lat, lon), [x, y] = groundXY(u, v);
-    return toScreen(x, y - terrainAt(u, v) - (lift || 0));
+    return toScreen(x, satellite ? y - ALT : y - terrainAt(u, v) - (lift || 0));
   }
 
   // ---- time of day --------------------------------------------------------------------------
@@ -503,13 +504,48 @@
     cloudCtx.putImageData(pixels, 0, 0);
   }
 
+  // Trace land/water boundaries from the overview tile's ground metadata once.
+  // Keep the outline independent of the infrared pixels and one screen pixel wide at every zoom.
+  const shoreline = new Path2D();
+  function buildShoreline() {
+    const water = new Uint8Array(SG * SG);
+    for (let j = 0; j < SG; j++) for (let i = 0; i < SG; i++) {
+      const [x, y] = groundXY((i + 0.5) * NC / SG, (j + 0.5) * NC / SG);
+      const k = j * SG + i;
+      water[k] = L1.meta[(Math.floor(y) * W1 + Math.floor(x)) * 4 + 1] & 128;
+      if (i && water[k] !== water[k - 1]) {
+        shoreline.moveTo(i, j); shoreline.lineTo(i, j + 1);
+      }
+      if (j && water[k] !== water[k - SG]) {
+        shoreline.moveTo(i, j); shoreline.lineTo(i + 1, j);
+      }
+    }
+  }
+
+  function projectCloudPlane() {
+    const step = NC * S / SG;
+    ctx.setTransform(4 * step, 2 * step, -4 * step, 2 * step, OX1 * S - ax0, (TOP1 - ALT) * S - ay0);
+  }
+
+  function drawScan() {
+    ctx.fillStyle = '#191d29';
+    ctx.fillRect(0, 0, bw, bh);
+    ctx.save();
+    projectCloudPlane();
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(wx.infrared, 0, 0, SG, SG);
+    ctx.strokeStyle = '#dba752';
+    ctx.lineWidth = 0.65 * dpr / cam.z;
+    ctx.stroke(shoreline);
+    ctx.restore();
+  }
+
   function drawClouds(g) {
     if (!hasCloudLayer) return;
     // Project the sheet with the same axes and camera as the ground. Leave enough
     // transmission at street zoom to follow transit through the overhead cloud.
-    const step = NC * S / SG;
     ctx.save();
-    ctx.setTransform(4 * step, 2 * step, -4 * step, 2 * step, OX1 * S - ax0, (TOP1 - ALT) * S - ay0);
+    projectCloudPlane();
     ctx.globalAlpha = lerp(0.53, 0.83, g.day) * lerp(1, 0.68, smooth(3, 14, cam.z));
     ctx.drawImage(cloudLayer, 0, 0);
     ctx.restore();
@@ -702,7 +738,7 @@
   }
 
   // ---- frame -----------------------------------------------------------------------------------------------------------
-  function frame(tSec, when) {
+  function frame(tSec, when, satellite) {
     if (!wx || !ctx || !L1) return null;
     frameNo++;
     S = levelFor(cam.z);
@@ -712,12 +748,16 @@
     const fx = cam.x * S - vw / (2 * artPx), fy = cam.y * S - vh / (2 * artPx);
     ax0 = Math.floor(fx); ay0 = Math.floor(fy);
     const sp = WX.sun(when, (M.N + M.S) / 2, (M.E + M.W) / 2), g = grade(sp.elev), out = img.data;
-    drawGround(out, g, tSec);
-    drawFog(out, g, tSec);
-    drawRain(out, g, tSec);
-    drawVehicles(out, g, Date.now());
-    ctx.putImageData(img, 0, 0);
-    drawClouds(g);
+    if (satellite && wx.infrared) {
+      drawScan();
+    } else {
+      drawGround(out, g, tSec);
+      drawFog(out, g, tSec);
+      drawRain(out, g, tSec);
+      drawVehicles(out, g, Date.now());
+      ctx.putImageData(img, 0, 0);
+      drawClouds(g);
+    }
     const st = canvas.style;
     st.width = (bw * artPx / dpr) + 'px'; st.height = (bh * artPx / dpr) + 'px';
     st.transform = `translate(${((ax0 - fx) * artPx / dpr).toFixed(2)}px,${((ay0 - fy) * artPx / dpr).toFixed(2)}px)`;

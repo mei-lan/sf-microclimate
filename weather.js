@@ -186,7 +186,9 @@
   async function stamp(path) {
     try {
       const r = await fetch(STAMP + path, { cache: 'no-store' });
-      return new Date((await r.json()).meta.valid);
+      const valid = (await r.json()).meta.valid;
+      const date = valid ? new Date(valid) : null;
+      return date && Number.isFinite(+date) ? date : null;
     } catch (e) { return null; }
   }
 
@@ -394,6 +396,32 @@
     }
   }
 
+  // Sample the very same C13 tile mosaic used by the classifier, before its 36 × 36
+  // weather grid is built. Keep the scan with this weather result across radar refreshes.
+  function infraredImage(c13) {
+    const [left, top] = tileXY(M.N, M.W, Z), [right, bottom] = tileXY(M.S, M.E, Z);
+    const image = document.createElement('canvas');
+    // An odd number of samples per weather cell puts its classifier reading exactly
+    // on an image pixel center while retaining at least the source tile density.
+    const size = span => WG * (2 * Math.ceil((span * 256 / WG - 1) / 2) + 1);
+    image.width = size(right - left);
+    image.height = size(bottom - top);
+    const ctx = image.getContext('2d'), pixels = ctx.createImageData(image.width, image.height);
+    for (let y = 0; y < image.height; y++) {
+      const lat = M.N - (y + 0.5) * (M.N - M.S) / image.height;
+      for (let x = 0; x < image.width; x++) {
+        const color = c13(lat, M.W + (x + 0.5) * (M.E - M.W) / image.width);
+        const temperature = kelvin(lookup(irInv, color)) - 273.15;
+        const k = (y * image.width + x) * 4;
+        // Fixed grayscale ramp from -60 °C (white) to +25 °C (black).
+        pixels.data[k] = pixels.data[k + 1] = pixels.data[k + 2] = 255 * (25 - temperature) / 85;
+        pixels.data[k + 3] = color[3];
+      }
+    }
+    ctx.putImageData(pixels, 0, 0);
+    return image;
+  }
+
   async function fetchLive() {
     const bucket = Math.floor(Date.now() / 120000);
     const [vis, c7, c13, radar, tSat, tsObs] = await Promise.all([
@@ -428,7 +456,7 @@
       const c = classify({ R: raw.R[k], T13: raw.T13[k], T7: raw.T7[k], dbz: raw.dbz[k], elev: sp.elev, Ts });
       fog[k] = c.fog; cloud[k] = c.cloud; rain[k] = c.rain;
     }
-    return { WG, fog: blur(fog), cloud: blur(cloud), rain: blur(rain), raw, Ts,
+    return { WG, fog: blur(fog), cloud: blur(cloud), rain: blur(rain), raw, Ts, infrared: infraredImage(c13),
              tSat, tRadar: radar.tRadar, radarSource: radar.source, radarError: radar.error || null,
              time: new Date(), live: true };
   }

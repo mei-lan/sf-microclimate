@@ -49,7 +49,11 @@
     return new Date();
   }
   const fmt = d => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  let elev = 0, current = null;
+  let elev = 0, current = null, satellite = false;
+  const scanTime = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric',
+    hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
+  });
 
   function describe() {
     const groups = {};
@@ -78,7 +82,14 @@
         + ', ' + d.toLocaleTimeString([], { ...sf, hour: 'numeric', minute: '2-digit' }) + (w.radarOnly ? ' · real radar data' : ' · real satellite data')
       : w.live ? d.toLocaleDateString([], { weekday: 'long' }) + ' ' + fmt(d) : 'Demo · made-up weather · ' + fmt(d);
     if (hourOverride != null) $('now').textContent = (w.live ? 'Live weather' : w.replay ? 'Replay weather' : 'Demo weather') + ' · light set to ' + hourText(hourOverride);
-    $('summary').innerHTML = describe();
+    $('satellite').hidden = !w.infrared;
+    $('scanLegend').hidden = !satellite;
+    if (satellite) {
+      $('now').textContent = w.tSat ? scanTime.format(w.tSat) : 'Scan time unavailable';
+      $('summary').textContent = 'GOES-18 infrared · 10.3 µm';
+    } else {
+      $('summary').innerHTML = describe();
+    }
     const parts = [], now = new Date();
     if (w.live) {
       if (w.tSat) parts.push('Satellite ' + fmt(w.tSat));
@@ -88,7 +99,7 @@
     if (ts && ts.ok) parts.push(ts.count + ' buses and trains live');
     else if (ts && ts.error) parts.push('transit feed down');
     $('src').textContent = parts.join(' · ') || ' ';
-    $('src').style.display = parts.length ? '' : 'none';
+    $('src').style.display = parts.length && !satellite ? '' : 'none';
   }
 
   /* A stored real radar frame. Radar says nothing about cloud, so the sky is simply drawn overcast. */
@@ -141,7 +152,7 @@
   function placeLabels() {
     const near = R.cam.z >= 5, w = stage.clientWidth, h = stage.clientHeight;
     for (const l of labelEls) {
-      const [x, y] = R.llToScreen(l.lat, l.lon, l.el.textContent === 'Golden Gate Bridge' ? 30 : near ? 4 : 12);
+      const [x, y] = R.llToScreen(l.lat, l.lon, l.el.textContent === 'Golden Gate Bridge' ? 30 : near ? 4 : 12, satellite);
       const show = (l.set === 'near') === near && x > 30 && y > 20 && x < w - 30 && y < h - 20;
       l.el.style.display = show ? '' : 'none';
       if (show) { l.el.style.left = x.toFixed(1) + 'px'; l.el.style.top = y.toFixed(1) + 'px'; }
@@ -155,7 +166,7 @@
     const busy = ms - lastInput < 400;
     if ((!busy && ms - last < 95) || document.hidden) return;
     last = ms;
-    const info = R.frame(still ? Number(still) : ms / 1000, clock());
+    const info = R.frame(still ? Number(still) : ms / 1000, clock(), satellite);
     if (!info) return;
     placeLabels();
     const key = Math.round(info.sun.elev * 4) + '/' + Math.round(info.overcast * 10) + '/' + Math.round(info.fog * 10);
@@ -223,6 +234,7 @@
   });
 
   function hover(p, tapped) {
+    if (satellite) return;
     const hit = R.pick(p[0], p[1]), tip = $('tip');
     let text = '';
     // tapping a vehicle shows just its line and the vehicles on it; tapping one again, or anywhere else, brings them all back
@@ -247,6 +259,13 @@
     R.setView(288 + (u - v) * 4, 40 + (u + v) * 2 - 6, z);
     lastInput = performance.now();
   }
+  $('satellite').addEventListener('click', () => {
+    if (!current || !current.infrared) return;
+    satellite = !satellite;
+    $('satellite').setAttribute('aria-pressed', String(satellite));
+    $('tip').style.display = 'none';
+    label(current);
+  });
   $('creditsBtn').addEventListener('click', () => $('credits').classList.toggle('open'));
 
 
