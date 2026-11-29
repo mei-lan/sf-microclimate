@@ -188,7 +188,7 @@ window.SFVisitor = function({view,neighborhoods}) {
   }
   function report(p) {
     const hood=neighborhoods.map(([name,lat,lon])=>({name,d:distance(p,{lat,lon})})).sort((a,b)=>a.d-b.d)[0];
-    $('visitorPlace').textContent=p.water?'Open water':hood.d<1300?'Near '+hood.name:'Selected location';
+    $('visitorPlace').textContent=p.street || (p.water?'Open water':hood.d<1300?'Near '+hood.name:'Selected location');
     $('visitorCoord').textContent=p.lat.toFixed(5)+'°, '+p.lon.toFixed(5)+'°';
     $('visitorStops').textContent='Finding nearby stops…';
     stopData().then(rows=>{if(point===p)showStops(rows,p);}).catch(()=>{if(point===p)$('visitorStops').textContent='Stop data unavailable.';});
@@ -339,7 +339,7 @@ window.SFVisitor = function({view,neighborhoods}) {
       const [found]=await Promise.all([streets.search(query,addressTile),streets.load()]);
       if(ticket!==action) return;
       if(found.length===1) {placeAddress(found[0]);return;}
-      if(!found.length) {message.textContent='No matching San Francisco address in this map area.';return;}
+      if(!found.length) {message.textContent='No matching address in this map area.';return;}
       message.textContent='Choose an address.';
       for(const match of found) {
         const b=document.createElement('button');b.type='button';b.textContent=match.label;

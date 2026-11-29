@@ -10,9 +10,11 @@ window.SFStreets = (() => {
     return response.json();
   }
   function load() {
-    if(!pending) pending=json('street-spots.json?v=1').then(data=>{
-      for(const rows of [data.cameras,data.streets]) for(const [a,b,pic] of rows) {
-        const p={lat:a/1e5,lon:b/1e5,pic};
+    if(!pending) pending=json('street-spots.json?v=2').then(data=>{
+      for(const rows of [data.cameras,data.streets]) for(const [a,b,id,streetId] of rows) {
+        const p={lat:a/1e5,lon:b/1e5};
+        if(rows===data.cameras) {p.pic=id;p.street=data.names[streetId];}
+        else p.street=data.names[id];
         const key=bucket(p.lat)+'/'+bucket(p.lon);
         if(!grid.has(key)) grid.set(key,[]);
         grid.get(key).push(p); spots.push(p);
@@ -62,10 +64,34 @@ window.SFStreets = (() => {
   function normal(text) {
     return text.toLowerCase().replace(/[.’']/g,'').replace(/\b0+(\d+(?:st|nd|rd|th))\b/g,'$1').trim().split(/\s+/).map(w=>suffix[w]||w).join(' ');
   }
+  let lookupId=0;
+  // The Census geocoder supports JSONP for cross-origin browser lookups.
+  function census(input) {
+    return new Promise((resolve,reject)=>{
+      const name='sfCensusAddress'+(++lookupId), script=document.createElement('script');
+      const done=()=>{clearTimeout(timeout);script.remove();delete window[name];};
+      const fail=()=>{done();reject(Error('Address service unavailable'));};
+      const timeout=setTimeout(fail,10000);
+      window[name]=data=>{
+        done();
+        const matches=(data?.result?.addressMatches||[]).map(m=>({
+          label:m.matchedAddress.split(',').slice(0,2).join(',').toLowerCase().replace(/\b\w/g,c=>c.toUpperCase()),
+          lat:m.coordinates.y,lon:m.coordinates.x
+        })).filter(p=>p.lat>=SFMAP.S&&p.lat<=SFMAP.N&&p.lon>=SFMAP.W&&p.lon<=SFMAP.E);
+        resolve(matches);
+      };
+      const address=/\b(ca|california)\b|\b9\d{4}\b/i.test(input)?input:input+', CA';
+      script.src='https://geocoding.geo.census.gov/geocoder/locations/onelineaddress?'+new URLSearchParams({
+        address,benchmark:'Public_AR_Current',format:'jsonp',callback:name});
+      script.onerror=fail;document.head.append(script);
+    });
+  }
   async function search(input,readTile) {
     const text=normal(input.replace(/,.*$/,'').replace(/\s+san francisco\b.*$/i,''));
     const match=/^(\d+[a-z]?(?:-\d+[a-z]?)?)\s+(.+)$/.exec(text);
     if(!match) throw Error('Enter a house number and street.');
+    const locality=input.split(',').slice(1).join(' ').trim();
+    if(locality && !/^(san francisco|sf|ca(?:lifornia)?)(?:\W|$)/i.test(locality)) return census(input);
     if(!streetNames) streetNames=json('address-streets.json?v=1').catch(e=>{streetNames=null;throw e;});
     const index=await streetNames, keys=new Set();
     const matchesStreet=s=>s===match[2] || s.startsWith(match[2]+' ');
@@ -83,7 +109,8 @@ window.SFStreets = (() => {
     }));
     const result=[...found.values()].sort((a,b)=>a.label.localeCompare(b.label));
     const exact=result.filter(p=>normal(p.label)===text);
-    return exact.length?exact:result;
+    if(exact.length || result.length) return exact.length?exact:result;
+    return census(input);
   }
   function showView(at,openPhoto=false) {
     const isPhoto=openPhoto && at.pic, ll=at.lat+','+at.lon;
