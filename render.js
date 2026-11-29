@@ -1,0 +1,661 @@
+/* Pixel renderer with zoom and pan.
+
+   The map exists at three sizes: level 1 (the whole city in 576 px), level 4 and
+   level 8 (street level, 4608 px wide), each cut into 512 px tiles holding
+   colours plus a "meta" image: R = height of whatever is drawn at that pixel,
+   G = material (low 4 bits), extra height bits (bits 4-5) and a water flag for
+   the ground lattice (bit 7), B = terrain height of the ground lattice point
+   that sits at that pixel when flat.
+
+   Every frame the visible window is composited at the level's own pixel size
+   and then scaled up by the browser, so art pixels stay square and crisp.
+
+   Depth rule used throughout: something at height H drawn at a screen pixel is
+   in front of the map there when H >= the map's stored height for that pixel.
+   Fog and rain use it, so towers and hilltops stand clear of the fog deck. */
+(function () {
+  'use strict';
+  const M = window.SFMAP, WX = window.SFWX, LV = window.SFLEVELS;
+  const NC = M.NC, WG = WX.WG;
+  const W1 = 576, H1 = 340, TOP1 = 40, OX1 = 288;
+  const MAT = { WATER: 1, WINDOW: 2, ROAD: 3, BEACON: 4, WHITE: 5, FOAM: 6, SKIRT: 8 };
+  const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(v => (v + 0.5) / 16);
+  const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+  const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+  const lerp = (a, b, t) => a + (b - a) * t;
+  function hash(a, b, c) {
+    let h = (Math.imul(a | 0, 374761393) + Math.imul(b | 0, 668265263) + Math.imul(c | 0, 1274126177)) | 0;
+    h = Math.imul(h ^ (h >>> 15), 2246822519);
+    h = Math.imul(h ^ (h >>> 13), 3266489917);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  }
+
+  // ---- tiles -----------------------------------------------------------------
+  const tiles = new Map();          // "S/tx_ty" -> { base, meta, w, h, used } | 'loading'
+  let frameNo = 0, tileBase = 'tiles/';
+  function decode(uri) {
+    return new Promise((res, rej) => {
+      const im = new Image();
+      im.onload = () => {
+        const c = document.createElement('canvas');
+        c.width = im.width; c.height = im.height;
+        const x = c.getContext('2d', { willReadFrequently: true });
+        x.drawImage(im, 0, 0);
+        res({ d: x.getImageData(0, 0, im.width, im.height).data, w: im.width, h: im.height });
+      };
+      im.onerror = rej; im.src = uri;
+    });
+  }
+  const waiters = new Map();
+  window.SFTILE = (key, baseURI, metaURI) => {
+    Promise.all([decode(baseURI), decode(metaURI)]).then(([b, m]) => {
+      tiles.set(key, { base: b.d, meta: m.d, w: b.w, h: b.h, used: frameNo });
+      const w = waiters.get(key); if (w) { waiters.delete(key); w(); }
+    });
+  };
+  function want(S, tx, ty) {
+    const key = S + '/' + tx + '_' + ty;
+    const t = tiles.get(key);
+    if (t) { if (t !== 'loading') t.used = frameNo; return t === 'loading' ? null : t; }
+    if (!LV[S].set.has(tx + '_' + ty)) return null;
+    tiles.set(key, 'loading');
+    const s = document.createElement('script');
+    s.src = tileBase + S + '/' + tx + '_' + ty + '.js';
+    s.onload = () => s.remove();
+    s.onerror = () => { tiles.delete(key); s.remove(); };
+    document.head.appendChild(s);
+    return null;
+  }
+  function evict() {
+    const old = [...tiles].filter(([k, t]) => t !== 'loading' && k[0] !== '1');
+    if (old.length <= 40) return;
+    old.sort((a, b) => a[1].used - b[1].used);
+    for (let i = 0; i < old.length - 32; i++) tiles.delete(old[i][0]);
+  }
+
+  let L1 = null;                    // level 1 as flat arrays: always present, the fallback picture
+  async function init() {
+    for (const S of Object.keys(LV)) LV[S].set = new Set(LV[S].tiles);
+    const jobs = [];
+    for (const name of LV[1].tiles) {
+      const [tx, ty] = name.split('_').map(Number);
+      jobs.push(new Promise(res => { waiters.set('1/' + name, res); want(1, tx, ty); }));
+    }
+    await Promise.all(jobs);
+    const base = new Uint8ClampedArray(W1 * H1 * 4), meta = new Uint8ClampedArray(W1 * H1 * 4);
+    for (const name of LV[1].tiles) {
+      const [tx, ty] = name.split('_').map(Number), t = tiles.get('1/' + name);
+      for (let y = 0; y < t.h; y++) {
+        base.set(t.base.subarray(y * t.w * 4, (y + 1) * t.w * 4), ((ty * 512 + y) * W1 + tx * 512) * 4);
+        meta.set(t.meta.subarray(y * t.w * 4, (y + 1) * t.w * 4), ((ty * 512 + y) * W1 + tx * 512) * 4);
+      }
+    }
+    L1 = { base, meta };
+    buildPuffs();
+    buildSlots();
+  }
+
+  // ---- geometry ------------------------------------------------------------------
+  function llToUV(lat, lon) { return [(lon - M.W) / (M.E - M.W) * NC, (M.N - lat) / (M.N - M.S) * NC]; }
+  function uvToLL(u, v) { return [M.N - v / NC * (M.N - M.S), M.W + u / NC * (M.E - M.W)]; }
+  const groundXY = (u, v) => [OX1 + (u - v) * 4, TOP1 + (u + v) * 2];          // level-1 pixels
+  function sampleGrid(a, u, v) {
+    const x = clamp(u / NC * WG - 0.5, 0, WG - 1.001), y = clamp(v / NC * WG - 0.5, 0, WG - 1.001);
+    const i = Math.floor(x), j = Math.floor(y), k = j * WG + i, fx = x - i, fy = y - j;
+    return (a[k] * (1 - fx) + a[k + 1] * fx) * (1 - fy) + (a[k + WG] * (1 - fx) + a[k + WG + 1] * fx) * fy;
+  }
+
+  // ---- camera -------------------------------------------------------------------------
+  const cam = { x: W1 / 2, y: H1 / 2 + 6, z: 2 };       // centre in level-1 pixels, device px per level-1 px
+  let canvas, ctx, vw = 800, vh = 600, dpr = 1;
+  function attach(c) { canvas = c; ctx = c.getContext('2d'); resize(); }
+  function resize() {
+    dpr = window.devicePixelRatio || 1;
+    const r = canvas.parentElement.getBoundingClientRect();
+    vw = Math.max(50, Math.round(r.width * dpr)); vh = Math.max(50, Math.round(r.height * dpr));
+  }
+  const fitZoom = () => Math.max(1, Math.min(vw / (W1 + 8), vh / (H1 - 6)));
+  function setView(x, y, z) {
+    const zmin = Math.max(1, fitZoom() * 0.8);
+    cam.z = clamp(z, zmin, 88);
+    cam.x = clamp(x, 0, W1); cam.y = clamp(y, 10, H1);
+  }
+  function home() {
+    // landscape: the whole slab; portrait: the city itself fills the width (the rest is a drag away)
+    if (vh > vw * 1.2) setView(300, 186, Math.max(1, Math.round(fitZoom() * 1.65)));
+    else setView(W1 / 2, H1 / 2 + 6, Math.max(1, Math.floor(fitZoom())));
+  }
+  // keep one art pixel at least one CSS pixel (and two device pixels) big: fewer pixels to composite on phones
+  const levelFor = z => { const m = Math.max(2, dpr); return z < 3.75 * m ? 1 : z < 7.5 * m ? 4 : 8; };
+  /* screen (CSS px relative to the canvas box) <-> level-1 pixel coordinates */
+  const toMap = (cx, cy) => [cam.x + (cx * dpr - vw / 2) / cam.z, cam.y + (cy * dpr - vh / 2) / cam.z];
+  const toScreen = (x1, y1) => [((x1 - cam.x) * cam.z + vw / 2) / dpr, ((y1 - cam.y) * cam.z + vh / 2) / dpr];
+  function zoomAt(cx, cy, factor) {
+    const [mx, my] = toMap(cx, cy), z0 = cam.z;
+    setView(cam.x, cam.y, cam.z * factor);
+    const k = z0 / cam.z;
+    setView(mx - (mx - cam.x) * k, my - (my - cam.y) * k, cam.z);
+  }
+  function terrainAt(u, v) {         // level-1 terrain height at a map position
+    const [x, y] = groundXY(u, v), xi = Math.floor(x), yi = Math.floor(y);
+    if (xi < 0 || yi < 0 || xi >= W1 || yi >= H1) return 0;
+    return L1.meta[(yi * W1 + xi) * 4 + 2];
+  }
+  function llToScreen(lat, lon, lift) {
+    const [u, v] = llToUV(lat, lon), [x, y] = groundXY(u, v);
+    return toScreen(x, y - terrainAt(u, v) - (lift || 0));
+  }
+
+  // ---- time of day --------------------------------------------------------------------------
+  const KEYS = [   // sun elevation, ground tint, sky, fog (bright, mid, shade, wall)
+    [-12, [0.30, 0.36, 0.58], [16, 22, 48], [[112, 124, 164], [96, 108, 148], [80, 90, 130], [66, 76, 114]]],
+    [-5, [0.52, 0.50, 0.72], [62, 60, 108], [[176, 172, 206], [154, 152, 190], [128, 128, 170], [108, 110, 152]]],
+    [-0.5, [0.95, 0.74, 0.72], [240, 164, 134], [[255, 218, 196], [244, 192, 180], [214, 164, 178], [182, 142, 168]]],
+    [3, [1.05, 0.92, 0.78], [252, 220, 176], [[255, 244, 222], [250, 230, 208], [232, 208, 204], [206, 188, 198]]],
+    [6, [1.04, 0.96, 0.86], [244, 232, 206], [[255, 250, 236], [246, 238, 226], [224, 218, 222], [198, 196, 210]]],
+    [10, [1.02, 0.99, 0.94], [206, 230, 240], [[255, 254, 248], [238, 242, 244], [212, 220, 230], [188, 198, 212]]],
+    [15, [1, 1, 1], [188, 226, 244], [[255, 255, 255], [236, 242, 248], [210, 220, 232], [186, 198, 214]]],
+  ];
+  let overcast = 0;
+  function grade(elev) {
+    let a = KEYS[0], b = KEYS[KEYS.length - 1];
+    if (elev <= a[0]) b = a; else if (elev >= b[0]) a = b;
+    else for (let i = 0; i < KEYS.length - 1; i++) if (elev >= KEYS[i][0] && elev <= KEYS[i + 1][0]) { a = KEYS[i]; b = KEYS[i + 1]; }
+    const t = a === b ? 0 : (elev - a[0]) / (b[0] - a[0]);
+    const mix3 = (p, q) => [lerp(p[0], q[0], t), lerp(p[1], q[1], t), lerp(p[2], q[2], t)];
+    const g = {
+      mul: mix3(a[1], b[1]), sky: mix3(a[2], b[2]),
+      fog: a[3].map((c, i) => mix3(c, b[3][i]).map(Math.round)),
+      lights: 1 - smooth(-6, 1.5, elev), day: smooth(-2, 8, elev), night: 1 - smooth(-10, -4, elev),
+    };
+    const lum = 0.3 * g.sky[0] + 0.59 * g.sky[1] + 0.11 * g.sky[2], dull = overcast * 0.85;   // overcast loses its colour
+    g.sky = [lerp(g.sky[0], lum * 0.88, dull), lerp(g.sky[1], lum * 0.92, dull), lerp(g.sky[2], lum * 0.98, dull)];
+    return g;
+  }
+
+  // ---- weather state --------------------------------------------------------------------------
+  const SG = 144;                   // light grid: 110 m cells
+  let wx = null, coverage = 0, anyRain = false, anyFog = false, anyShade = false;
+  const shadeG = new Uint8Array(SG * SG), wetG = new Uint8Array(SG * SG), fogShadeG = new Uint8Array(SG * SG);
+  const fogNear = new Uint8Array(SG * SG);   // any fog in or next to this cell: lets the fog pass skip clear areas
+  function despeckle(a, min) {      // fog patches under about 2 km2 are noise at this scale
+    const seen = new Uint8Array(WG * WG), out = Float32Array.from(a);
+    for (let s0 = 0; s0 < WG * WG; s0++) {
+      if (seen[s0] || a[s0] < 0.3) continue;
+      const comp = [s0]; seen[s0] = 1;
+      for (let q = 0; q < comp.length; q++) {
+        const k = comp[q], x = k % WG, y = (k / WG) | 0;
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nx = x + dx, ny = y + dy, n = ny * WG + nx;
+          if (nx < 0 || ny < 0 || nx >= WG || ny >= WG || seen[n] || a[n] < 0.3) continue;
+          seen[n] = 1; comp.push(n);
+        }
+      }
+      if (comp.length < min) for (const k of comp) out[k] = 0;
+    }
+    return out;
+  }
+  function soften(a) {
+    const o = new Float32Array(a.length);
+    for (let j = 0; j < WG; j++) for (let i = 0; i < WG; i++) {
+      let t = 0, n = 0;
+      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+        const x = i + di, y = j + dj;
+        if (x >= 0 && y >= 0 && x < WG && y < WG) { t += a[y * WG + x]; n++; }
+      }
+      o[j * WG + i] = t / n;
+    }
+    return o;
+  }
+  const deck1 = () => 8 + Math.round(2 * smooth(0.15, 0.7, coverage));     // fog top, level-1 pixels
+  function setWeather(w) {
+    w = Object.assign({}, w, { fog: soften(despeckle(w.fog, 10)) });
+    wx = w;
+    let sum = 0, grey = 0;
+    anyRain = anyFog = false;
+    for (let k = 0; k < WG * WG; k++) {
+      sum += w.fog[k] > 0.5 ? 1 : 0; grey += w.cloud[k] >= 0.4 ? 1 : 0;
+      if (w.rain[k] > 0.1) anyRain = true;
+      if (w.fog[k] > 0.3) anyFog = true;
+    }
+    coverage = sum / (WG * WG); overcast = grey / (WG * WG);
+    anyShade = anyRain || anyFog || grey > 0;
+    for (let j = 0; j < SG; j++) for (let i = 0; i < SG; i++) {
+      const u = (i + 0.5) / 2, v = (j + 0.5) / 2, k = j * SG + i;
+      const c = sampleGrid(w.cloud, u, v), r = sampleGrid(w.rain, u, v);
+      shadeG[k] = 255 * Math.max(smooth(0.4, 0.7, c), smooth(0.04, 0.3, r));
+      fogShadeG[k] = 255 * smooth(0.3, 0.6, sampleGrid(w.fog, u, v));
+      wetG[k] = 255 * smooth(0.08, 0.36, r);
+    }
+    for (let j = 0; j < SG; j++) for (let i = 0; i < SG; i++) {
+      let any = 0;
+      for (let dj = -2; dj <= 2 && !any; dj++) for (let di = -2; di <= 2; di++) {
+        const x = i + di, y = j + dj;
+        if (x >= 0 && y >= 0 && x < SG && y < SG && fogShadeG[y * SG + x]) { any = 1; break; }
+      }
+      fogNear[j * SG + i] = any;
+    }
+  }
+
+  // ---- fog billows --------------------------------------------------------------------------------
+  const PW = 240, PH = 120;
+  let puffSoft, faces;
+  function buildPuffs() {
+    // irregular overlapping blobs over a 240 x 120 patch of level-1 ground lattice
+    const inside = new Uint8Array(PW * PH), blobs = [];
+    faces = [];
+    for (let gy = 0; gy < PH; gy += 10) for (let gx = 0; gx < PW; gx += 20) {
+      if (hash(gx, gy, 41) < 0.22) continue;
+      const rx = 6 + hash(gx, gy, 42) * 11, b = [gx + hash(gx, gy, 43) * 20, gy + hash(gx, gy, 44) * 10, rx, rx * (0.38 + hash(gx, gy, 45) * 0.14)];
+      blobs.push(b);
+      if (rx > 14.2) faces.push([Math.round(b[0]), Math.round(b[1]), Math.floor(hash(gx, gy, 48) * 3)]);
+      if (hash(gx, gy, 46) < 0.55) blobs.push([b[0] + b[2] * 0.8, b[1] + (hash(gx, gy, 47) - 0.5) * 4, b[2] * 0.6, b[3] * 0.7]);
+    }
+    for (let y = 0; y < PH; y++) for (let x = 0; x < PW; x++) for (const [cx, cy, rx, ry] of blobs) {
+      let dx = Math.abs(x - cx), dy = Math.abs(y - cy);
+      dx = Math.min(dx, PW - dx); dy = Math.min(dy, PH - dy);
+      if ((dx * dx) / (rx * rx) + (dy * dy) / (ry * ry) < 1) { inside[y * PW + x] = 1; break; }
+    }
+    // softened copy so the outline stays smooth when sampled at street level
+    puffSoft = new Float32Array(PW * PH);
+    for (let y = 0; y < PH; y++) for (let x = 0; x < PW; x++) {
+      let t = 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) t += inside[((y + dy + PH) % PH) * PW + (x + dx + PW) % PW];
+      puffSoft[y * PW + x] = t / 9;
+    }
+  }
+  function puffAt(px, py) {         // bilinear, px/py in level-1 lattice units (may be fractional)
+    px = ((px % PW) + PW) % PW; py = ((py % PH) + PH) % PH;
+    const x0 = Math.floor(px), y0 = Math.floor(py), x1 = (x0 + 1) % PW, y1 = (y0 + 1) % PH, fx = px - x0, fy = py - y0;
+    return (puffSoft[y0 * PW + x0] * (1 - fx) + puffSoft[y0 * PW + x1] * fx) * (1 - fy)
+      + (puffSoft[y1 * PW + x0] * (1 - fx) + puffSoft[y1 * PW + x1] * fx) * fy;
+  }
+
+  // ---- frame buffers ---------------------------------------------------------------------------------
+  let img = null, bw = 0, bh = 0, ext = 0, hbuf, mbuf, gbuf, fmask, topH, fa;
+  let S = 1, ax0 = 0, ay0 = 0, artPx = 2, rx0 = 0, rx1 = 0, ry0 = 0, ry1 = 0;
+  function alloc(w, h, e) {
+    if (img && w === bw && h === bh && e === ext) return;
+    bw = w; bh = h; ext = e;
+    img = ctx.createImageData(bw, bh);
+    hbuf = new Int16Array(bw * bh); mbuf = new Uint8Array(bw * bh); fmask = new Uint8Array(bw * bh);
+    gbuf = new Int16Array(bw * (bh + ext)); topH = new Int16Array(bw * (bh + ext)); fa = new Uint8Array(bw * (bh + ext));
+    canvas.width = bw; canvas.height = bh;
+  }
+
+  const SHADE = [0.78, 0.83, 0.92], WET = [0.90, 0.92, 0.95];
+  function drawGround(out, g, t) {
+    const Lw = W1 * S, Lh = H1 * S, OXs = OX1 * S, TOPs = TOP1 * S, halfTW = 4 * S, halfTH = 2 * S;
+    const sh = [lerp(1, SHADE[0], g.day), lerp(1, SHADE[1], g.day), lerp(1, SHADE[2], g.day)];
+    const mul = g.mul, sky = g.sky, lightsOn = g.lights * 255, deck = (deck1() + 3) * S;
+    const drift = Math.floor(t * 2.5), blink = Math.floor(t * 1.2), beacon = Math.floor(t * 1.1) % 2 === 0;
+    const sunny = g.day > 0.5;
+    // up close the fog is a mist you are inside: everything below the deck fades into it, more so lower down
+    const mist = S > 1 && anyFog, deckF = deck1() * S, mistA = S === 4 ? 0.82 : 0.74, fo = t * 0.7, fp = t * 0.18, fpal = g.fog;
+    let tile = null, ttx = -1, tty = -1, tok = false;
+    // sky everywhere first, then only the part of the window the map actually covers
+    new Uint32Array(out.buffer).fill((255 << 24) | (Math.round(sky[2]) << 16) | (Math.round(sky[1]) << 8) | Math.round(sky[0]));
+    hbuf.fill(-1); mbuf.fill(0); gbuf.fill(-1);
+    rx0 = Math.max(0, -ax0); rx1 = Math.min(bw, Lw - ax0); ry0 = Math.max(0, -ay0); ry1 = Math.min(bh + ext, Lh - ay0);
+    for (let by = ry0; by < ry1; by++) {
+      const Y = ay0 + by, vis = by < bh;
+      for (let bx = rx0; bx < rx1; bx++) {
+        const X = ax0 + bx, k = by * bw + bx, o = k * 4;
+        let r = 0, gg = 0, b = 0, al = 0, m0 = 0, m1 = 0, m2 = 0, ma = 0;
+        {
+          if (S === 1) {
+            const i = (Y * W1 + X) * 4;
+            r = L1.base[i]; gg = L1.base[i + 1]; b = L1.base[i + 2]; al = L1.base[i + 3];
+            m0 = L1.meta[i]; m1 = L1.meta[i + 1]; m2 = L1.meta[i + 2]; ma = L1.meta[i + 3];
+          } else {
+            const tx = X >> 9, ty = Y >> 9;
+            if (tx !== ttx || ty !== tty) { ttx = tx; tty = ty; tile = want(S, tx, ty); tok = !!tile; }
+            if (tok) {
+              const i = ((Y & 511) * tile.w + (X & 511)) * 4;
+              r = tile.base[i]; gg = tile.base[i + 1]; b = tile.base[i + 2]; al = tile.base[i + 3];
+              m0 = tile.meta[i]; m1 = tile.meta[i + 1]; m2 = tile.meta[i + 2]; ma = tile.meta[i + 3];
+            } else {
+              // not loaded yet: the overview, enlarged
+              const i = (((Y / S) | 0) * W1 + ((X / S) | 0)) * 4;
+              r = L1.base[i]; gg = L1.base[i + 1]; b = L1.base[i + 2]; al = L1.base[i + 3];
+              m0 = L1.meta[i] * S; m1 = L1.meta[i + 1] & 0x8f; m2 = Math.min(255, L1.meta[i + 2] * S); ma = L1.meta[i + 3];
+              if (m0 > 255) { m1 |= (m0 >> 8) << 4; m0 &= 255; }
+            }
+          }
+        }
+        gbuf[k] = ma ? (m2 | ((m1 & 0x80) << 1)) : -1;         // terrain height, +256 on water
+        if (!vis || !al) continue;
+        const hgt = m0 | (((m1 >> 4) & 3) << 8), mat = m1 & 15;
+        hbuf[k] = hgt; mbuf[k] = mat;
+        // where on the ground is this pixel, and what is the weather there
+        const a = (X + 0.5 - OXs) / halfTW, bb = (Y + hgt + 0.5 - TOPs) / halfTH;
+        let shaded = false;
+        if (anyShade && mat !== MAT.SKIRT) {
+          const fu = clamp(a + bb - 0.5, 0, SG - 1.001), fv = clamp(bb - a - 0.5, 0, SG - 1.001);
+          const i0 = fu | 0, j0 = fv | 0, tx = fu - i0, ty = fv - j0, q = j0 * SG + i0;
+          const w00 = (1 - tx) * (1 - ty), w10 = tx * (1 - ty), w01 = (1 - tx) * ty, w11 = tx * ty;
+          let sd = shadeG[q] * w00 + shadeG[q + 1] * w10 + shadeG[q + SG] * w01 + shadeG[q + SG + 1] * w11;
+          if (hgt <= deck) sd = Math.max(sd, fogShadeG[q] * w00 + fogShadeG[q + 1] * w10 + fogShadeG[q + SG] * w01 + fogShadeG[q + SG + 1] * w11);
+          const wv = (wetG[q] * w00 + wetG[q + 1] * w10 + wetG[q + SG] * w01 + wetG[q + SG + 1] * w11) / 255;
+          if (sd > 4) { sd /= 255; r *= 1 - (1 - sh[0]) * sd; gg *= 1 - (1 - sh[1]) * sd; b *= 1 - (1 - sh[2]) * sd; shaded = sd > 0.5; }
+          if (wv > 0.02) { r += (lerp(r * WET[0], 120, 0.3) - r) * wv; gg += (lerp(gg * WET[1], 130, 0.3) - gg) * wv; b += (lerp(b * WET[2], 152, 0.3) - b) * wv; }
+        }
+        r *= mul[0]; gg *= mul[1]; b *= mul[2];
+        if (mat === MAT.WATER || mat === MAT.FOAM) {
+          if (mat === MAT.FOAM) {
+            if (hash((X / S) | 0, (Y / S) | 0, blink) < 0.4) { r *= 0.82; gg *= 0.92; b *= 0.97; }
+          } else if (S === 1) {
+            const h = hash((X + drift) >> 1, Y, 3);
+            if (h < 0.014) { const up = sunny && !shaded && h < 0.003 ? 1.7 : 1.16; r = r * up + (up > 1.5 ? 40 : 0); gg *= up; b *= up; }
+          } else if (sunny && !shaded && hash(X >> 1, Y, blink) < 0.0016) { r = 255; gg = 255; b = 255; }
+        } else if (lightsOn > 0 && mat >= MAT.WINDOW && mat <= MAT.WHITE) {
+          if (mat === MAT.BEACON) { if (beacon) { r = 255; gg = 70; b = 60; } }
+          else if (hash(X, Y, 77) * 255 < lightsOn) {
+            if (mat === MAT.WINDOW) { r = 255; gg = 214; b = 128; }
+            else if (mat === MAT.ROAD) { r = 255; gg = 186; b = 104; }
+            else { r = 236; gg = 244; b = 255; }
+          }
+        }
+        if (mist && hgt < deckF && fogNear[clamp((bb - a) | 0, 0, SG - 1) * SG + clamp((a + bb) | 0, 0, SG - 1)]) {
+          const f = sampleGrid(wx.fog, (a + bb) / 2, (bb - a) / 2);
+          if (f > 0.3) {
+            const al = mistA * smooth(0.3, 0.6, f) * clamp((deckF - hgt) / (deckF * 0.55), 0, 1);
+            const c = fpal[puffAt((X - OXs) / S - fo, (Y + hgt - TOPs) / S + fp) > 0.5 ? 0 : 1];
+            r += (c[0] - r) * al; gg += (c[1] - gg) * al; b += (c[2] - b) * al;
+          }
+        }
+        out[o] = r; out[o + 1] = gg; out[o + 2] = b; out[o + 3] = 255;
+      }
+    }
+    if (g.night > 0.3) {            // stars in the open sky
+      for (let i = 0; i < 220; i++) {
+        const x = Math.floor(hash(i, 1, 5) * bw), y = Math.floor(hash(i, 2, 5) * bh), k = y * bw + x;
+        if (hbuf[k] >= 0) continue;
+        const v = 150 + hash(i, 3, 5) * 105 * g.night, o = k * 4;
+        out[o] = v; out[o + 1] = v; out[o + 2] = Math.min(255, v + 20);
+      }
+    }
+  }
+
+  const FACES = [   // happy, sleepy, content: e eye, c cheek, m mouth
+    [".e...e.", ".e...e.", "c.mmm.c"], ["ee...ee", ".......", "c..m..c"], [".e...e.", "c.....c", "..mmm.."]];
+  function drawFog(out, g, t) {
+    if (!wx || !anyFog || S !== 1) return;          // the solid blanket is the far view; closer in, see drawGround
+    const OXs = OX1 * S, TOPs = TOP1 * S, halfTW = 4 * S, halfTH = 2 * S;
+    // from afar the bank is solid; up close you are inside it and still see the street through it
+    const deck = deck1() * S, pal = g.fog, veil = S === 1 ? 1 : S === 4 ? 0.8 : 0.72;
+    const ox = t * 0.7, oy = t * 0.18, rows = bh + ext;
+    fmask.fill(0); topH.fill(-1);
+    for (let by = ry0; by < ry1; by++) {
+      const gl = ay0 + by - TOPs;
+      for (let bx = rx0; bx < rx1; bx++) {
+        const k = by * bw + bx, s0 = gbuf[k];
+        if (s0 < 0) continue;
+        const X = ax0 + bx, a = (X + 0.5 - OXs) / halfTW, bb = (gl + 0.5) / halfTH;
+        if (!fogNear[clamp((bb - a) | 0, 0, SG - 1) * SG + clamp((a + bb) | 0, 0, SG - 1)]) continue;
+        const f = sampleGrid(wx.fog, (a + bb) / 2, (bb - a) / 2);
+        if (f < 0.3) continue;
+        const s = s0 & 255, lump = puffAt((X - OXs) / S - ox, gl / S + oy);
+        const full = deck + (lump > 0.5 ? S : 0);
+        if (full <= s + S) continue;                    // ground above the deck stays clear
+        fa[k] = 255 * smooth(0.3, 0.6, f);                // the edge fades out instead of ending in a line
+        topH[k] = (s + S + Math.round((full - s - S) * smooth(0.3, 0.8, f))) | (lump > 0.5 ? 0x4000 : 0)
+          | (f < 0.42 ? 0x2000 : 0) | (lump > 0.35 && lump <= 0.5 ? 0x1000 : 0);
+      }
+    }
+    const paint = (i, c, a) => {
+      if (fmask[i] || mbuf[i] === MAT.SKIRT) return;
+      fmask[i] = 1;
+      const o = i * 4;
+      if (a >= 1) { out[o] = c[0]; out[o + 1] = c[1]; out[o + 2] = c[2]; }
+      else { out[o] += (c[0] - out[o]) * a; out[o + 1] += (c[1] - out[o + 1]) * a; out[o + 2] += (c[2] - out[o + 2]) * a; }
+    };
+    const clear = 3 * S;
+    for (let by = ry1 - 1; by >= ry0; by--) {           // front to back, each pixel fogged once
+      for (let bx = rx0; bx < rx1; bx++) {
+        const k = by * bw + bx, raw = topH[k];
+        if (raw < 0) continue;
+        const T = raw & 0xfff, tone = (raw & 0x2000) ? 1 : (raw & 0x4000) ? 0 : (raw & 0x1000) ? 2 : 1;
+        let sy = by - T;
+        const al = veil * fa[k] / 255;
+        if (sy >= 0 && sy < bh) { const i = sy * bw + bx; if (T + clear >= hbuf[i]) paint(i, pal[tone], al); }
+        const front = by + 1 < rows ? topH[k + bw] : -1;
+        const low = Math.max(gbuf[k] & 255, front < 0 ? -1 : front & 0xfff);
+        for (let hh = T - 1; hh >= low; hh--) {
+          sy = by - hh;
+          if (sy < 0 || sy >= bh) continue;
+          const i = sy * bw + bx;
+          if (hh + clear < hbuf[i]) continue;
+          paint(i, pal[front >= 0 ? tone : T - hh <= 3 * S ? 1 : 2], al);
+        }
+      }
+    }
+    if (S !== 1) return;
+    // a few sleepy faces riding on the biggest billows
+    const eye = [pal[3][0] * 0.45, pal[3][1] * 0.47, pal[3][2] * 0.6], cheek = [246, 160, 170];
+    for (let ry = Math.floor((ay0 - TOPs + oy) / PH) - 1; ry <= Math.ceil((ay0 + rows - TOPs + oy) / PH); ry++) {
+      for (let rx = Math.floor((ax0 - OXs - ox) / PW) - 1; rx <= Math.ceil((ax0 + bw - OXs - ox) / PW) + 1; rx++) {
+        for (const [fx, fy, kind] of faces) {
+          const X = Math.round(fx + rx * PW + ox) + OXs, gl = Math.round(fy + ry * PH - oy);
+          const bx = X - ax0, by = gl + TOPs - ay0;
+          if (bx < 4 || by < 0 || bx >= bw - 4 || by >= rows) continue;
+          const raw = topH[by * bw + bx];
+          if (raw < 0 || !(raw & 0x4000) || (raw & 0x2000)) continue;
+          const T = raw & 0xfff, sy = by - T;
+          if (sy < 1 || sy >= bh - 3 || sampleGrid(wx.fog, ((X - OXs) / 4 + gl / 2) / 2, (gl / 2 - (X - OXs) / 4) / 2) < 0.8) continue;
+          const rowsF = FACES[kind];
+          for (let r = 0; r < 3; r++) for (let c = 0; c < 7; c++) {
+            const ch = rowsF[r][c];
+            if (ch === '.') continue;
+            const col = ch === 'c' ? cheek : eye, o = ((sy + r) * bw + bx - 3 + c) * 4;
+            out[o] = col[0]; out[o + 1] = col[1]; out[o + 2] = col[2];
+          }
+        }
+      }
+    }
+  }
+
+  // ---- clouds and rain ----------------------------------------------------------------------------------------
+  const CLOUDS = [
+    ["............WWWWWW................", "..........WWWWWWWWWW......WWWW....", ".......WWWWWWWWWWWWWW...WWWWWWWW..",
+     ".....WWWWWWWWWWWWWWWWWWWWWWWWWWWW.", "...WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", ".WWWWWWWLLWWWWWWWWWWWWLLWWWWWWWWWW",
+     "WWWWWLLLLLLWWWWWWWLLLLLLLWWWWWLLLW", "WLLLLLLLLLLLLWWLLLLLLLLLLLLLLLLLL.", ".LLLLLSSSLLLLLLLLLLSSSSLLLLLLSSL..",
+     "..SSSSSSSSSSLLLSSSSSSSSSSSLSSSS...", "....SSSSSSSSSSSSSSSSSSSSSSSSS.....", ".......SSSSSS.....SSSSSSS........."],
+    [".......WWWWW............", ".....WWWWWWWWW....WWW...", "...WWWWWWWWWWWWWWWWWWW..", ".WWWWWWWWWWWWWWWWWWWWWW.",
+     "WWWWWLLWWWWWWWWLLLWWWWWW", "WLLLLLLLLWWWLLLLLLLLWLLL", ".LLLSSSLLLLLLLSSSSLLLLL.", "..SSSSSSSSLLSSSSSSSSSS..",
+     ".....SSSSSSSSSSSSS......"],
+    ["..........WWWWWW............", "...WWW..WWWWWWWWWW..........", ".WWWWWWWWWWWWWWWWWWW..WWWW..", "WWWWWWWWWWWWWWWWWWWWWWWWWWW.",
+     "WWWLLWWWWWWWWWLLWWWWWWWWWWWW", "WLLLLLLWWWLLLLLLLLWWWLLLLLLW", ".LLLLLLLLLLLLSSSLLLLLLLLSSL.", "..SSSLLLSSSSSSSSSSSLLSSSSS..",
+     "....SSSSSSS....SSSSSSSS....."],
+  ];
+  for (const c of CLOUDS.slice()) CLOUDS.push(c.map(r => r.split('').reverse().join('')));
+  const ALT = 28;
+  let slots;
+  function buildSlots() {
+    slots = [];
+    for (let v = 8; v < NC - 2; v += 15) for (let u = 8; u < NC - 2; u += 15) {
+      slots.push({ u: u + hash(u, v, 1) * 10, v: v + hash(u, v, 2) * 10, th: 0.42 + hash(u, v, 3) * 0.36,
+                   kind: Math.floor(hash(u, v, 4) * CLOUDS.length), bob: hash(u, v, 6) * 6.28 });
+    }
+    slots.sort((p, q) => (p.u + p.v) - (q.u + q.v));
+  }
+  function blit(out, rows, x0, y0, pal, sc) {
+    sc = sc || 1;
+    for (let r = 0; r < rows.length * sc; r++) {
+      const y = y0 + r, row = rows[(r / sc) | 0];
+      if (y < 0 || y >= bh) continue;
+      for (let c = 0; c < row.length * sc; c++) {
+        const ch = row[(c / sc) | 0], x = x0 + c;
+        if (ch === '.' || ch === ' ' || x < 0 || x >= bw) continue;
+        const col = pal[ch], o = (y * bw + x) * 4;
+        out[o] = col[0]; out[o + 1] = col[1]; out[o + 2] = col[2];
+      }
+    }
+  }
+  function drawClouds(out, g, t) {
+    if (!wx || S === 8) return;     // at street level you are under the clouds, not looking at them
+    const sc = S === 1 ? 1 : 2;
+    const m = g.mul, k = v => [v[0] * lerp(1, m[0], 0.8), v[1] * lerp(1, m[1], 0.8), v[2] * lerp(1, m[2], 0.8)];
+    const pale = { W: k([236, 240, 246]), L: k([212, 220, 231]), S: k([184, 195, 211]) };
+    const grey = { W: k([176, 184, 199]), L: k([148, 157, 175]), S: k([116, 126, 147]) };
+    const eye = k([70, 78, 104]), cheek = [240, 160, 170];
+    for (const s of slots) {
+      const c = sampleGrid(wx.cloud, s.u, s.v), r = sampleGrid(wx.rain, s.u, s.v);
+      if (c < 0.4 || c <= s.th) continue;
+      const [gx, gy] = groundXY(s.u, s.v);
+      const cy = Math.round((gy - ALT) * S) - ay0, cx = Math.round(gx * S) + Math.round(Math.sin(t * 0.2 + s.bob) * 2) * sc - ax0;
+      for (const [n, dx, dy] of [[0, -15, -7], [1, 13, -5], [2, -2, 0]]) {
+        const rows = CLOUDS[(s.kind + n) % CLOUDS.length];
+        blit(out, rows, cx + (dx - (rows[0].length >> 1)) * sc, cy + (dy - rows.length) * sc, r > 0.05 ? grey : pale, sc);
+      }
+      // the front puff gets a small face
+      blit(out, r > 0.05 ? [".e...e.", ".e...e.", "c.....c", "..mmm.."] : [".e...e.", ".e...e.", "c.mmm.c"], cx - 5 * sc, cy - 7 * sc, { e: eye, m: eye, c: cheek }, sc);
+    }
+  }
+  function drawRain(out, g, t) {
+    if (!wx || !anyRain) return;
+    const OXs = OX1 * S, TOPs = TOP1 * S, halfTW = 4 * S, halfTH = 2 * S, alt = (ALT - 8) * S;
+    const tick = Math.floor(t * 14), len = S === 1 ? 3 : S === 4 ? 5 : 7, dens = 2.2 / (S * S);
+    const m = g.mul, col = [196 * lerp(1, m[0], 0.6), 216 * lerp(1, m[1], 0.6), 242 * lerp(1, m[2], 0.6)];
+    const hi = [232 * lerp(1, m[0], 0.5), 242 * lerp(1, m[1], 0.5), 255 * lerp(1, m[2], 0.5)];
+    const rows = Math.min(ry1, bh + alt);
+    for (let by = ry0; by < rows; by++) {
+      const gl = ay0 + by - TOPs;
+      for (let bx = rx0; bx < rx1; bx++) {
+        const X = ax0 + bx, hsh = hash(X, gl, 9);
+        if (hsh > (0.006 + 0.026) * dens) continue;
+        const k = by * bw + bx;
+        if (gbuf[k] < 0) continue;
+        const a = (X + 0.5 - OXs) / halfTW, bb = (gl + 0.5) / halfTH;
+        const r = sampleGrid(wx.rain, (a + bb) / 2, (bb - a) / 2);
+        if (r < 0.1 || hsh > (0.006 + 0.026 * r) * dens) continue;
+        const s = gbuf[k] & 255, span = Math.max(4, alt - s);
+        const fall = (tick * 3 * S + Math.floor(hash(X, gl, 10) * span)) % span, hd = alt - fall;
+        for (let q = 0; q < len; q++) {
+          const hh = hd + q, sx = bx + ((q * 2 / len) | 0), sy = by - hh;
+          if (sy < 0 || sy >= bh || sx >= bw) continue;
+          const i = sy * bw + sx;
+          if (hbuf[i] < 0 || hh < hbuf[i]) continue;        // rain stays over the map
+          const o = i * 4; out[o] = col[0]; out[o + 1] = col[1]; out[o + 2] = col[2];
+        }
+        if (hd - s < 3 * S && by - s >= 0 && by - s < bh) {   // splash where it lands
+          const i = (by - s) * bw + bx;
+          if (s >= hbuf[i] - S) { const o = i * 4; out[o] = hi[0]; out[o + 1] = hi[1]; out[o + 2] = hi[2]; }
+        }
+      }
+    }
+  }
+
+  // ---- transit ---------------------------------------------------------------------------------------------------
+  const VCOL = {   // roof, body, dot colour for the whole-city view
+    bus: [[250, 248, 242], [216, 54, 47], [224, 60, 50]], trolley: [[250, 248, 242], [216, 54, 47], [224, 60, 50]],
+    lrv: [[200, 48, 44], [208, 214, 222], [255, 255, 255]], streetcar: [[246, 236, 200], [62, 134, 92], [70, 170, 110]],
+    cablecar: [[240, 206, 110], [128, 40, 44], [250, 200, 70]], other: [[250, 250, 250], [70, 110, 180], [120, 150, 220]],
+  };
+  const SHORT = [".oooooooooo.", "owwwwwwwwwwo", "obgbgbgbgbyo", "obbbbbbbbbbo", "ookkooookkoo"];
+  const VSPR = {   // facing right; mirrored when heading west.  o outline, w roof, g glass, b body, y lamp, k wheel
+    bus: SHORT, streetcar: SHORT, other: SHORT, cablecar: [".oooooooo.", "owwwwwwwwo", "obg.gg.gbo", "obbbbbbbbo", "ookkookkoo"],
+    trolley: ["....o.......", "...o........"].concat(SHORT),
+    lrv: [".oooooooooooooooo.", "owwwwwwwwwwwwwwwwo", "obgbgbgbobgbgbgbyo", "obbbbbbbobbbbbbbbo", "ookkoookkoookkoooo"],
+  };
+  let drawn = [];                   // what was drawn last frame, for picking
+  function drawVehicles(out, g, now) {
+    drawn = [];
+    const T = window.SFTRANSIT;
+    if (!T || !wx.live) return;     // replays and demos are not now: no live vehicles on them
+    const list = T.vehicles(now), dim = lerp(1, 0.78, g.night);
+    const OXs = OX1 * S, TOPs = TOP1 * S;
+    for (const vh of list) {
+      const [u, v] = llToUV(vh.lat, vh.lon);
+      if (u < 0 || v < 0 || u >= NC || v >= NC) continue;
+      const X = Math.round(OXs + (u - v) * 4 * S), gl = Math.round((u + v) * 2 * S);
+      const bx = X - ax0, by = gl + TOPs - ay0;
+      if (bx < -8 || by < 0 || bx >= bw + 8 || by >= bh + ext) continue;
+      const gk = by * bw + clamp(bx, 0, bw - 1), s = gbuf[gk] < 0 ? 0 : gbuf[gk] & 255;
+      const sy = by - s, pal = VCOL[vh.kind] || VCOL.other;
+      if (sy < 0 || sy >= bh) continue;
+      drawn.push({ v: vh, x: X / S, y: (ay0 + sy) / S });
+      const put = (x, y, c) => {
+        if (x < 0 || y < 0 || x >= bw || y >= bh) return;
+        const o = (y * bw + x) * 4; out[o] = c[0] * dim; out[o + 1] = c[1] * dim; out[o + 2] = c[2] * dim;
+      };
+      const ink = [38, 40, 58];
+      if (S === 1) {
+        if (sampleGrid(wx.fog, u, v) > 0.5) continue;        // under the blanket: not visible from up here
+        put(bx, sy, pal[2]);
+        if (vh.kind === 'lrv') put(bx + 1, sy, pal[2]);
+      } else if (S === 4) {
+        const w = vh.kind === 'lrv' ? 7 : 5;
+        for (let dx = 0; dx < w; dx++) for (let dy = 0; dy < 4; dy++) {
+          const edge = dx === 0 || dy === 0 || dx === w - 1 || dy === 3;
+          put(bx - (w >> 1) + dx, sy - 3 + dy, edge ? ink : dy === 1 ? pal[0] : pal[1]);
+        }
+      } else {
+        const rows = VSPR[vh.kind] || VSPR.other, w = rows[rows.length - 1].length;
+        const west = vh.heading != null && vh.heading > 180 && vh.heading < 360;
+        const colors = { o: ink, w: pal[0], b: pal[1], g: [70, 96, 130], y: [255, 230, 150], k: [20, 20, 28] };
+        for (let r = 0; r < rows.length; r++) for (let c = 0; c < w; c++) {
+          const ch = rows[r][west ? w - 1 - c : c];
+          if (ch && ch !== '.') put(bx - (w >> 1) + c, sy - rows.length + 1 + r, colors[ch]);
+        }
+      }
+    }
+  }
+
+  // ---- frame -----------------------------------------------------------------------------------------------------------
+  function frame(tSec, when) {
+    if (!wx || !ctx || !L1) return null;
+    frameNo++;
+    S = levelFor(cam.z);
+    artPx = cam.z / S;                               // device pixels per art pixel
+    const w = Math.ceil(vw / artPx) + 2, h = Math.ceil(vh / artPx) + 2;
+    alloc(w, h, (anyFog && S === 1) || anyRain ? (ALT + 6) * S : 2);
+    const fx = cam.x * S - vw / (2 * artPx), fy = cam.y * S - vh / (2 * artPx);
+    ax0 = Math.floor(fx); ay0 = Math.floor(fy);
+    const sp = WX.sun(when, (M.N + M.S) / 2, (M.E + M.W) / 2), g = grade(sp.elev), out = img.data;
+    drawGround(out, g, tSec);
+    drawFog(out, g, tSec);
+    drawRain(out, g, tSec);
+    drawVehicles(out, g, Date.now());
+    drawClouds(out, g, tSec);
+    ctx.putImageData(img, 0, 0);
+    const st = canvas.style;
+    st.width = (bw * artPx / dpr) + 'px'; st.height = (bh * artPx / dpr) + 'px';
+    st.transform = `translate(${((ax0 - fx) * artPx / dpr).toFixed(2)}px,${((ay0 - fy) * artPx / dpr).toFixed(2)}px)`;
+    if (frameNo % 30 === 0) evict();
+    return { sun: sp, sky: g.sky, level: S, overcast, night: g.night };
+  }
+
+  /* What is under a point of the canvas box (CSS px): the ground position, and a vehicle if one is close. */
+  function pick(cx, cy) {
+    const [mx, my] = toMap(cx, cy);
+    let best = null, bd = Math.max(2.5, 14 / cam.z);
+    for (const d of drawn) {
+      const dd = Math.hypot(d.x - mx, d.y - my);
+      if (dd < bd) { bd = dd; best = d.v; }
+    }
+    // undo the terrain lift: step down until the ground under the pixel matches
+    let u = 0, v = 0;
+    for (let hh = 0; hh < 26; hh++) {
+      const a = (mx - OX1) / 4, b = (my + hh - TOP1) / 2;
+      u = (a + b) / 2; v = (b - a) / 2;
+      if (u < 0 || v < 0 || u >= NC || v >= NC) continue;
+      if (terrainAt(u, v) <= hh) break;
+    }
+    if (u < 0 || v < 0 || u >= NC || v >= NC) return { vehicle: best };
+    const [lat, lon] = uvToLL(u, v);
+    return { lat, lon, vehicle: best };
+  }
+  function conditionAt(lat, lon, elev) {
+    if (!wx) return null;
+    const [u, v] = llToUV(lat, lon);
+    const f = sampleGrid(wx.fog, u, v), c = sampleGrid(wx.cloud, u, v), r = sampleGrid(wx.rain, u, v);
+    if (r > 0.12) return 'rain';
+    if (f > 0.45) return 'fog';
+    if (c >= 0.4) return 'cloudy';
+    return elev > -1 ? 'sun' : 'clear';
+  }
+
+  window.SFRENDER = { init, attach, resize, setWeather, frame, pick, conditionAt, llToUV, llToScreen, cam, setView,
+                      zoomAt, home, fitZoom, toMap, levelFor, setTileBase: b => { tileBase = b; } };
+})();

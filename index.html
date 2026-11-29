@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>San Francisco, right now</title>
+<style>
+  :root { --ink: #1d2a3a; --soft: rgba(29, 42, 58, .66); --card: rgba(255, 255, 255, .9); }
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  body { background: #bce2f4; color: var(--ink); font: 13px/1.35 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  body.dark { --ink: #eef1ff; --soft: rgba(238, 241, 255, .7); --card: rgba(16, 22, 47, .86); }
+  #stage { position: fixed; inset: 0; overflow: hidden; touch-action: none; cursor: grab; }
+  #stage.drag { cursor: grabbing; }
+  canvas#map { position: absolute; left: 0; top: 0; transform-origin: 0 0; image-rendering: pixelated; image-rendering: crisp-edges; }
+  .card { background: var(--card); border-radius: 6px; backdrop-filter: blur(3px); }
+  header { position: fixed; left: 10px; top: 10px; max-width: min(520px, calc(100vw - 84px)); padding: 8px 12px 9px; }
+  h1 { font-size: 15px; letter-spacing: .14em; text-transform: uppercase; margin: 0; }
+  #now { margin: 2px 0 0; color: var(--soft); }
+  #summary { margin: 5px 0 0; font-size: 14px; }
+  #summary b { font-weight: 700; }
+  #sky { position: fixed; right: 12px; top: 10px; width: 45px; height: 45px; padding: 4px; margin-right: -8px; image-rendering: pixelated;
+         background: var(--card); border-radius: 6px; }
+  #zoom { position: fixed; right: 12px; top: 76px; display: flex; flex-direction: column; gap: 6px; }
+  #zoom button { width: 38px; height: 38px; border: 0; font: 700 18px/1 ui-monospace, monospace; color: var(--ink); cursor: pointer; }
+  #labels span { position: absolute; transform: translate(-50%, -50%); pointer-events: none; font-size: 10px; line-height: 14px;
+                 letter-spacing: .08em; text-transform: uppercase; padding: 0 4px; border-radius: 2px; color: var(--ink);
+                 background: var(--card); white-space: nowrap; }
+  #tip { position: absolute; pointer-events: none; background: var(--ink); color: #eaf6fb; padding: 3px 7px; border-radius: 3px;
+         line-height: 1.3; white-space: nowrap; transform: translate(-50%, -170%); display: none; }
+  body.dark #tip { color: #10162f; }
+  footer { position: fixed; left: 10px; right: 10px; bottom: 10px; display: flex; flex-wrap: wrap; gap: 6px 10px;
+           align-items: flex-end; justify-content: space-between; pointer-events: none; font-size: 12px; }
+  footer > * { pointer-events: auto; padding: 5px 9px; }
+  #src { color: var(--soft); max-width: 100%; }
+  #scenes { line-height: 1.8; margin-left: auto; }
+  footer a, footer button { color: inherit; text-decoration: none; border: 0; background: none; font: inherit; cursor: pointer;
+           border-bottom: 1px dotted currentColor; margin-left: 6px; white-space: nowrap; padding: 0; }
+  footer a:first-child { margin-left: 0; }
+  footer a.on { border-bottom-style: solid; font-weight: 700; }
+  footer i { font-style: normal; margin-left: 10px; color: var(--soft); }
+  #hoods { position: fixed; left: 10px; bottom: 52px; max-height: 55vh; overflow: auto; list-style: none; margin: 0; padding: 8px 12px;
+           display: none; grid-template-columns: repeat(2, minmax(150px, 1fr)); gap: 2px 18px; font-size: 12px;
+           max-width: calc(100vw - 44px); }
+  #hoods.open { display: grid; }
+  #credits { position: fixed; right: 10px; bottom: 52px; max-width: min(360px, calc(100vw - 44px)); margin: 0; padding: 8px 12px;
+             font-size: 12px; display: none; }
+  #credits.open { display: block; }
+  #credits a { color: inherit; }
+  #hoods li { display: flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer; }
+  #hoods span { margin-left: auto; color: var(--soft); }
+  #hoods i { width: 8px; height: 8px; flex: none; background: #f6c445; }
+  #hoods i.fog { background: #fff; box-shadow: 0 0 0 1px var(--soft); }
+  #hoods i.rain { background: #4f86d8; }
+  #hoods i.cloudy { background: #9aa4b5; }
+  #hoods i.clear { background: #3a4a8c; box-shadow: 0 0 0 1px var(--soft); }
+  @media (max-width: 700px) {
+    #labels span { font-size: 9px; line-height: 12px; padding: 0 3px; }
+    header { padding: 6px 9px 7px; } #summary { font-size: 13px; }
+  }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="map"></canvas><div id="labels"></div><div id="tip"></div></div>
+<header class="card">
+  <h1>San Francisco</h1>
+  <p id="now">&nbsp;</p>
+  <p id="summary">Reading the satellite…</p>
+</header>
+<canvas id="sky" width="15" height="15" title="Sky over the city right now"></canvas>
+<div id="zoom"><button class="card" data-z="2" aria-label="Zoom in">+</button><button class="card" data-z="0.5" aria-label="Zoom out">−</button><button class="card" data-z="0" aria-label="Whole city">⌂</button></div>
+<ul id="hoods" class="card"></ul>
+<p id="credits" class="card">Map drawn from © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors and
+  <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Mapzen terrain tiles</a>. Fog and sun from NOAA GOES-18 imagery
+  served by the Iowa Environmental Mesonet; rain from NOAA MRMS radar. Transit positions from 511 SF Bay via Catenary Maps.
+  Fog is detected from above, so fog under higher cloud is not shown.</p>
+<footer>
+  <span id="src" class="card">&nbsp;</span>
+  <span id="scenes" class="card"><button id="hoodsBtn">Neighbourhoods</button> <i>|</i> <a data-s="">Live</a> <i>Replays:</i> <a data-s="replay">6 July fog</a> <a data-s="rainreplay">18 Nov rain</a> <i>Demos:</i> <a data-s="fog">fog</a> <a data-s="rain">rain</a> <a data-s="mix">mixed</a> <a data-s="night">night</a> <i>|</i> <button id="creditsBtn">Credits</button></span>
+</footer>
+<script src="map-data.js"></script>
+<script src="tiles/manifest.js"></script>
+<script src="luts.js"></script>
+<script src="replay.js"></script>
+<script src="replay-rain.js"></script>
+<script src="weather.js"></script>
+<script src="transit.js"></script>
+<script src="render.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
