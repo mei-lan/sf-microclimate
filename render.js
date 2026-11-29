@@ -986,7 +986,7 @@
     if (!wx) return 'Waiting for observations';
     const [u,v]=llToUV(lat,lon), cloud=sampleGrid(wx.cloud,u,v);
     const kind=conditionAt(lat,lon,elev);
-    const labels={rain:'Rain',fog:'Fog',cloudy:'Cloudy',sun:'Sunny',clear:'Clear night'};
+    const labels={rain:'Rain',fog:'Low cloud or fog',cloudy:'Cloudy',sun:'Sunny',clear:'Clear night'};
     if ((kind==='sun' || kind==='clear') && cloud>=0.12) return 'Thin high cloud';
     return labels[kind];
   }

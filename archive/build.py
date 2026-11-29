@@ -112,9 +112,21 @@ def satellite_band(key, size, channel):
         cropped = d[y.min():y.max()+1,x.min():x.max()+1][y-y.min(),x-x.min()]
         if np.any(cropped == d.attrs['_FillValue'].item()):
             raise ValueError('Missing CMI samples')
-        val = cropped * d.attrs['scale_factor'].item() + d.attrs['add_offset'].item()
-        encoded = np.sqrt(np.clip(val,0,1))*255 if channel == 2 else np.where(val >= 242, (330-val)*2, 418-val)
-        return np.rint(np.clip(encoded,0,255)).astype('uint8')
+        return (cropped * d.attrs['scale_factor'].item() + d.attrs['add_offset'].item()).astype('<f4')
+
+
+def encode_bands(channels):
+    visible, shortwave, longwave = channels
+    # Retain the display PNG for existing clients. Classification needs the
+    # original precision: adjacent nighttime thresholds are only 1 K apart.
+    ir = [np.where(t >= 242, (330-t)*2, 418-t) for t in (shortwave,longwave)]
+    rgb = np.stack([np.sqrt(np.clip(visible,0,1))*255, *ir],axis=-1)
+    buf = io.BytesIO()
+    Image.fromarray(np.rint(np.clip(rgb,0,255)).astype('uint8')).save(buf,format='PNG')
+    raw = np.stack([shortwave,longwave]).astype('<f4',copy=False).tobytes()
+    return dict(bands=base64.b64encode(buf.getvalue()).decode(),
+                thermal=base64.b64encode(gzip.compress(raw,compresslevel=6,mtime=0)).decode())
+
 
 def radar_crop(key):
     # This MRMS product is a 0.01-degree grid. Keep a one-cell margin for the
@@ -152,10 +164,10 @@ def frame(t, stations, radar):
         key,size = files[-1]
         urls.append(key)
         bands.append(satellite_band(key,size,ch))
+    if len({key.rsplit('_s',1)[1].split('_',1)[0] for key in urls}) != 1:
+        raise ValueError('Mismatched NOAA band acquisition times')
     ts = datetime.strptime(urls[-1].split('_s')[-1][:13],'%Y%j%H%M%S').replace(tzinfo=UTC)
     tr = max(r for r in radar if t-timedelta(minutes=6) <= r <= t)
-    buf = io.BytesIO()
-    Image.fromarray(np.stack(bands,axis=-1)).save(buf,format='PNG')
     station = None
     for name in ['SFO','OAK']:
         reports = [r for r in stations if r[0]==name and t-timedelta(hours=2)<=r[1]<=t]
@@ -164,7 +176,7 @@ def frame(t, stations, radar):
             station={'id':'K'+st,'time':iso(dt),'c':temp}
             break
     return dict(slot=iso(t),sat=iso(ts),radar=iso(tr),station=station,goes=urls,mrms=radar[tr],
-                bands=base64.b64encode(buf.getvalue()).decode(),echo=radar_crop(radar[tr]))
+                **encode_bands(bands),echo=radar_crop(radar[tr]))
 def attempt(t, stations, radar):
     try:
         return frame(t, stations, radar)

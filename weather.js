@@ -4,14 +4,12 @@
      GOES-18 channel 2  (visible, 0.5 km)      -> daytime cloud brightness
      GOES-18 channel 7  (3.9 um, 2 km)         -> night-time fog test
      GOES-18 channel 13 (10.3 um, 2 km)        -> cloud-top temperature
-       map tiles from the Iowa Environmental Mesonet, every minute in a covering mesoscale sector or every five minutes regionally
+       calibrated NOAA scan files, every minute in a covering mesoscale sector or every five minutes regionally
      NOAA MRMS base reflectivity (1 km)        -> rain
        from NOAA's own map server, new every 2 minutes (see "radar" below)
-   The image colours are decoded back to physical values with the ramps the
-   servers use to make them.
 
    Radar and satellite refresh separately: fetchRadar() is cheap enough to call
-   every minute, fetchLive() does the satellite as well (every 5 minutes).
+   every minute, fetchLive() also checks for a new satellite scan every minute.
 
    Radar cannot see fog (droplets are too small), so fog here means "low cloud
    with a warm top", seen from above: bright in daylight, or colder at 3.9 um
@@ -80,13 +78,7 @@
 
   // ---- colour -> value ------------------------------------------------------
   const key = c => (c[0] << 16) | (c[1] << 8) | c[2];
-  const greyInv = new Map(), irInv = new Map(), dbzInv = new Map();
-  for (let i = 255; i >= 0; i--) greyInv.set(LUT.grey[i], i);
-  // The IR ramp reuses greys for very hot (> 25 C) and very cold (< -75 C)
-  // scenes; prefer the everyday range, which is written last.
-  for (let i = 255; i >= 220; i--) irInv.set(LUT.ir[i], i);
-  for (let i = 0; i < 64; i++) irInv.set(LUT.ir[i], i);
-  for (let i = 64; i < 220; i++) irInv.set(LUT.ir[i], i);
+  const dbzInv = new Map();
   for (const [rgb, dbz] of LUT.n0q) if (!dbzInv.has(rgb)) dbzInv.set(rgb, dbz);
 
   function nearest(inv, c) {
@@ -101,7 +93,6 @@
   }
   const lookup = (inv, c) => { const v = inv.get(key(c)); return v === undefined ? nearest(inv, c) : v; };
   const kelvin = i => i < 176 ? 330 - i / 2 : 418 - i;
-  const reflectance = c => { const v = lookup(greyInv, c) / 255; return v * v; };
 
   // ---- sun --------------------------------------------------------------------
   function sun(date, lat, lon) {
@@ -243,7 +234,7 @@
   async function surfaceTemp() {
     for (const id of ['KSFO', 'KOAK']) {
       try {
-        const r = await fetch(`https://api.weather.gov/stations/${id}/observations/latest`);
+        const r = await fetch(`https://api.weather.gov/stations/${id}/observations/latest`, {signal:AbortSignal.timeout(4500)});
         const t = (await r.json()).properties.temperature.value;
         if (typeof t === 'number') return t + 273.15;
       } catch (e) { /* try the next station */ }
@@ -489,52 +480,28 @@
     return image;
   }
 
-  // Mesoscale sectors can be moved. Accept one only while all three bands cover
-  // the full map and have the same scan time; otherwise use the regional scan.
-  let lastSector = 'mesoscale-1', heldSatellite = null;
-  async function readSector(sector) {
-    const rapid = sector !== 'conus';
-    const valid = band => stamp('GOES/' + sector + '/channel' + band + '/GOES-18_C' + band + '.json');
-    const tSat = await within(3500, valid('13'), 'satellite time').catch(() => null);
-    if (rapid && (!tSat || Date.now() - tSat > 180000)) return null;
-    if (tSat && heldSatellite && heldSatellite.sector === sector && +heldSatellite.tSat === +tSat) return heldSatellite;
-    const bucket = tSat ? +tSat : Math.floor(Date.now() / 60000);
-    const read = band => within(6500, layer('goes_west_' + sector + '_ch' + band, bucket), 'satellite tiles');
-    const coversMap = sample => [M.S, (M.S + M.N)/2, M.N].every(lat =>
-      [M.W, (M.W + M.E)/2, M.E].every(lon => sample(lat, lon)[3] === 255));
-    const c13 = await read('13');
-    if (rapid && !coversMap(c13)) return null;
-    const [vis,c7,t2,t7] = await Promise.all([read('02'), read('07'),
-      rapid ? within(3500, valid('02'), 'visible scan time') : null,
-      rapid ? within(3500, valid('07'), 'infrared scan time') : null]);
-    if (rapid && (!coversMap(vis) || !coversMap(c7) || !t2 || !t7 ||
-        Math.abs(t2-tSat) > 5000 || Math.abs(t7-tSat) > 5000)) return null;
-    return {sector, tSat, vis, c7, c13};
+  function cropIndex(lat, lon, width, height) {
+    const x = clamp(Math.floor((lon-M.W)/(M.E-M.W)*width),0,width-1);
+    const y = clamp(Math.floor((M.N-lat)/(M.N-M.S)*height),0,height-1);
+    return y*width+x;
   }
 
-  async function satelliteScan() {
-    const other = lastSector === 'mesoscale-1' ? 'mesoscale-2' : 'mesoscale-1';
-    for (const sector of [lastSector, other]) {
-      const scan = await readSector(sector).catch(() => null);
-      if (scan) { lastSector = sector; heldSatellite = scan; return scan; }
-    }
-    heldSatellite = await readSector('conus');
-    return heldSatellite;
+  function nativeFrame(bands, radar, time, tsObs, when, live) {
+    const sample = band => (lat,lon) => band[cropIndex(lat,lon,270,270)];
+    return weatherFrame(sample(bands[0]), sample(bands[1]), sample(bands[2]), radar, time, tsObs, when, live);
   }
 
   async function fetchLive() {
     const [scan, radar, tsObs] = await Promise.all([
-      satelliteScan(), fetchRadar().catch(e => ({ dbz: null, tRadar: null, source: null, error: e.message })), surfaceTemp(),
+      window.SFRECENT.latest(), fetchRadar().catch(e => ({error:e.message})), surfaceTemp(),
     ]);
-    const {vis, c7, c13, tSat} = scan;
-    const temperature13 = (lat, lon) => kelvin(lookup(irInv, c13(lat, lon)));
-    const w = weatherFrame((lat, lon) => reflectance(vis(lat, lon)), (lat, lon) => kelvin(lookup(greyInv, c7(lat, lon))),
-                           temperature13, radar, tSat, tsObs, new Date(), true, (lat, lon) => c13(lat, lon)[3]);
-    w.sector = scan.sector;
+    const w = nativeFrame(scan.bands, radar, new Date(scan.ref.sat), tsObs, new Date(), true);
+    w.sector = scan.ref.sector;
+    w.goes = scan.ref.goes;
     return w;
   }
 
-  function weatherFrame(visible, temperature7, temperature13, radar, tSat, tsObs, time, live, alpha13) {
+  function weatherFrame(visible, temperature7, temperature13, radar, tSat, tsObs, time, live) {
     const when = tSat || time;
     const sp = sun(when, (M.N + M.S) / 2, (M.E + M.W) / 2);
     const raw = { R: new Float32Array(WG * WG), T13: new Float32Array(WG * WG),
@@ -562,7 +529,7 @@
     }
     const infrared = sourceImage(M, (lat, lon) => {
       const grey = 255 * (25 - (temperature13(lat, lon) - 273.15)) / 85;
-      return [grey, grey, grey, alpha13 ? alpha13(lat, lon) : 255];
+      return [grey, grey, grey, 255];
     });
     return { WG, fog: blur(fog), cloud: blur(cloud), rain: blur(rain), raw, Ts, infrared, radarImage: radar.image,
              tSat, tRadar: radar.tRadar, radarSource: radar.source, radarError: radar.error || null,
@@ -570,32 +537,40 @@
   }
 
   async function archiveFrame(entry) {
-    let d, width, height;
-    if (entry.direct) {
-      d = await window.SFRECENT.pixels(entry);
-      width = height = 270;
-    } else {
-      const im = await loadImage('data:image/png;base64,' + entry.bands);
-      const cv = document.createElement('canvas');
-      width = cv.width = im.width; height = cv.height = im.height;
-      const ctx = cv.getContext('2d');
-      ctx.drawImage(im,0,0);
-      d = ctx.getImageData(0,0,width,height).data;
-    }
-    const sample = (lat,lon,band) => {
-      const x = clamp(Math.floor((lon-M.W)/(M.E-M.W)*width),0,width-1);
-      const y = clamp(Math.floor((M.N-lat)/(M.N-M.S)*height),0,height-1);
-      return d[(y*width+x)*4+band];
-    };
     let radar = {};
     if (entry.direct && entry.radar) radar = await mrmsFrame(M,entry.radar).catch(() => ({}));
     if (entry.echo && entry.radar) {
       const echo = Float32Array.from(atob(entry.echo), c => c.charCodeAt(0) ? (c.charCodeAt(0)-65)/2 : NO_ECHO);
       radar = mrmsGrid(M, echo, -12263, 3789, 29, 24, new Date(entry.radar));
     }
-    const w = weatherFrame((a,b) => (sample(a,b,0)/255)**2, (a,b) => kelvin(sample(a,b,1)),
-      (a,b) => kelvin(sample(a,b,2)), radar, new Date(entry.sat),
-      entry.station ? entry.station.c + 273.15 : null, new Date(entry.slot), false);
+    const time = new Date(entry.sat), when = new Date(entry.slot);
+    const tsObs = entry.station ? entry.station.c + 273.15 : null;
+    let w;
+    if (entry.direct) {
+      w = nativeFrame(await window.SFRECENT.readBands(entry), radar, time, tsObs, when, false);
+    } else {
+      const im = await loadImage('data:image/png;base64,' + entry.bands);
+      const cv = document.createElement('canvas');
+      const width = cv.width = im.width, height = cv.height = im.height;
+      const ctx = cv.getContext('2d');
+      ctx.drawImage(im,0,0);
+      const d = ctx.getImageData(0,0,width,height).data;
+      const index = (lat,lon) => cropIndex(lat,lon,width,height);
+      const visible = (lat,lon) => (d[4*index(lat,lon)]/255)**2;
+      // Older archives stored only the display PNG, in half-degree steps.
+      let thermal;
+      if (entry.thermal) {
+        const bytes = Uint8Array.from(atob(entry.thermal), c=>c.charCodeAt(0));
+        const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+        thermal = new Float32Array(await new Response(stream).arrayBuffer());
+        if (thermal.length !== 2*width*height) throw Error('Incomplete archived infrared bands');
+      }
+      const temperature = band => (lat,lon) => {
+        const k = index(lat,lon);
+        return thermal ? thermal[(band-1)*width*height+k] : kelvin(d[4*k+band]);
+      };
+      w = weatherFrame(visible,temperature(1),temperature(2),radar,time,tsObs,when,false);
+    }
     w.archived = true;
     w.sector = entry.sector || 'conus';
     w.station = entry.station;

@@ -128,10 +128,9 @@
   <p id="radarLegend" hidden>Weak <i aria-hidden="true"></i> strong · rain starts at 13 dBZ</p></div>
 </header>
 <p id="credits" class="card">Map drawn from © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors and
-  <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Mapzen terrain tiles</a>. Fog and sun from NOAA GOES-18 imagery
-  served by the Iowa Environmental Mesonet; rain from NOAA MRMS radar. Transit positions and Muni route lines from 511 SF Bay via Catenary Maps.
+  <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Mapzen terrain tiles</a>. Fog and sun from NOAA GOES-18 scan files; rain from NOAA MRMS radar. Transit positions and Muni route lines from 511 SF Bay via Catenary Maps.
   Stop locations and routes from agency GTFS feeds via <a href="https://mobilitydatabase.org/">Mobility Database</a> and 511 via Catenary.
-  Recent satellite files are read with <a href="https://github.com/usnistgov/h5wasm">NIST h5wasm</a>. Nearby addresses from <a href="https://data.sfgov.org/d/3mea-di5p">DataSF</a>. Fog is detected from above, so fog under higher cloud is not shown.</p>
+  Recent satellite files are read with <a href="https://github.com/usnistgov/h5wasm">NIST h5wasm</a>. Nearby addresses from <a href="https://data.sfgov.org/d/3mea-di5p">DataSF</a>. The satellite sees cloud tops. The map draws low clouds at an assumed height over the terrain.</p>
 <div id="zoom" class="card" role="group" aria-label="Map zoom"><button id="zoomOut" aria-label="Zoom out">−</button><button id="zoomIn" aria-label="Zoom in">+</button></div>
 <footer>
   <span id="src" class="card">&nbsp;</span>
@@ -143,12 +142,12 @@
 <script src="luts.js?v=239ae9556677"></script>
 <script src="replay.js?v=239ae9556677"></script>
 <script src="replay-rain.js?v=239ae9556677"></script>
-<script src="recent-scans.js?v=f510c0dcfbe2"></script>
-<script src="weather.js?v=84ee45fc4689"></script>
+<script src="recent-scans.js?v=224c7e851097"></script>
+<script src="weather.js?v=790e32738488"></script>
 <script src="transit.js?v=239ae9556677"></script>
 <script src="routes.js?v=239ae9556677"></script>
-<script src="render.js?v=b3cb1bd0f21b"></script>
+<script src="render.js?v=f34399be791f"></script>
 <script src="visitor.js?v=3e53b1c029f3"></script>
-<script src="app.js?v=45dc2823f785"></script>
+<script src="app.js?v=ae72b1d0a09e"></script>
 </body>
 </html>

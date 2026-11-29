@@ -62,7 +62,7 @@ function rangeFile(FS,name,url,size) {
 }
 async function crop(keys,bounds,id,sizes) {
   const {FS}=await h5wasm.ready;
-  const pixels=new Uint8ClampedArray(SIZE*SIZE*4);
+  const bands = [];
   for (const channel of [2,0,1]) {
     const key=keys[channel], url='https://noaa-goes18.s3.amazonaws.com/'+key;
     const name='/scan-'+id+'.nc';
@@ -77,16 +77,16 @@ async function crop(keys,bounds,id,sizes) {
       file=new h5wasm.File(name,'r');
       const {map,slice}=grid(file,bounds), cmi=file.get('CMI'), raw=cmi.slice(slice), attrs=cmi.attrs;
       const scale=Number(attrs.scale_factor.value), offset=Number(attrs.add_offset.value), fill=Number(attrs._FillValue.value);
+      const values = new Float32Array(map.length);
       for (let k=0;k<map.length;k++) {
         const v=raw[map[k]];
         if (v===fill) throw Error('Incomplete map coverage');
-        const t=v*scale+offset;
-        pixels[4*k+channel]=channel===0 ? Math.sqrt(Math.max(0,t))*255 : t>=242 ? (330-t)*2 : 418-t;
-        pixels[4*k+3]=255;
+        values[k] = v*scale+offset;
       }
+      bands[channel] = values;
     } finally { try { file?.close(); } finally { if (FS.analyzePath(name).exists) FS.unlink(name); } }
   }
-  return pixels;
+  return bands;
 }
 onmessage=async ({data})=>{
   try {
@@ -94,8 +94,8 @@ onmessage=async ({data})=>{
       postMessage({id:data.id,covered:await coversMap(data.header,data.bounds,data.id)});
       return;
     }
-    const pixels=await crop(data.keys,data.bounds,data.id,data.sizes);
-    postMessage({id:data.id,pixels},[pixels.buffer]);
+    const bands=await crop(data.keys,data.bounds,data.id,data.sizes);
+    postMessage({id:data.id,bands},bands.map(band=>band.buffer));
   } catch (err) { postMessage({id:data.id,error:String(err.message||err)}); }
 };
 

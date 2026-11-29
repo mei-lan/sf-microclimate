@@ -1,0 +1,62 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+
+const reader = fs.readFileSync(require.resolve('../recent-scans.js'), 'utf8');
+const now = Date.parse('2026-11-29T07:45:59Z');
+
+// Exercise catalog selection without depending on the weather at test time.
+function catalogFixture(entries, unavailable = []) {
+  const keys = entries.flatMap(([sector,start,bands = ['02','07','13']]) => {
+    const product = sector === 'C' ? 'CMIPC' : 'CMIPM';
+    return bands.map(b => 'ABI-L2-'+product+'/2026/333/07/OR_ABI-L2-CMIP'+sector+'-M6C'+b+'_G18_s202633307'+start+'_e.nc');
+  });
+  const window = { SFMAP:{W:-123,E:-122,S:37,N:38} };
+  class DOMParser {
+    parseFromString(body) {
+      return {querySelector:()=>null,querySelectorAll:()=>JSON.parse(body).map(key=>({
+        querySelector:field=>({textContent:field==='Key'?key:'100000'})
+      }))};
+    }
+  }
+  class Worker {
+    postMessage({id,header,keys}) {
+      const data = header ? {id,covered:!unavailable.includes(header.key)} : {id,bands:keys};
+      queueMicrotask(()=>this.onmessage({data}));
+    }
+  }
+  async function fetch(url) {
+    const prefix = new URL(url).searchParams.get('prefix');
+    return {ok:true,text:async()=>JSON.stringify(keys.filter(k=>k.startsWith(prefix)))};
+  }
+  vm.runInNewContext(reader,{window,fetch,DOMParser,Worker,URLSearchParams,AbortSignal});
+  return window.SFRECENT;
+}
+
+test('all bands and the displayed timestamp come from one acquisition',async()=>{
+  const reader = catalogFixture([['M1','42258'],['M1','45258',['02','13']],['M1','45259',['07']]]);
+  const {ref,bands} = await reader.latest(now);
+  assert.equal(ref.sat,'2026-11-29T07:42:25.000Z');
+  assert.deepEqual([...bands],[...ref.goes]);
+  assert.ok(bands.every(key=>key.includes('_s20263330742258_')));
+});
+
+test('an incomplete rapid scan falls back to a complete regional acquisition',async()=>{
+  const reader = catalogFixture([['M1','45258',['02','13']],['C','41170']]);
+  const {ref} = await reader.latest(now);
+  assert.equal(ref.sector,'conus');
+  assert.equal(ref.sat,'2026-11-29T07:41:17.000Z');
+});
+
+test('a previously read acquisition expires when all newer scans are incomplete',async()=>{
+  const reader = catalogFixture([['M1','45258']]);
+  await reader.latest(now);
+  await assert.rejects(reader.latest(now+5*60000),/No recent complete NOAA scan/);
+});
+
+test('a sector outside the map cannot supply the live image',async()=>{
+  const key='ABI-L2-CMIPM/2026/333/07/OR_ABI-L2-CMIPM1-M6C13_G18_s20263330745258_e.nc';
+  const reader = catalogFixture([['M1','45258'],['C','41170']],[key]);
+  assert.equal((await reader.latest(now)).ref.sector,'conus');
+});

@@ -1,8 +1,6 @@
 """Archive full-coverage GOES-West mesoscale scans, in independently readable UTC hours."""
-import base64
 import bisect
 import hashlib
-import io
 import json
 import os
 import sys
@@ -10,9 +8,7 @@ from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
 
-import numpy as np
-from PIL import Image
-from build import GOES, MRMS, UTC, OutsideMap, iso, objects, radar_crop, satellite_band, station_observations
+from build import GOES, MRMS, UTC, OutsideMap, encode_bands, iso, objects, radar_crop, satellite_band, station_observations
 
 MIN = timedelta(minutes=1)
 HOUR = timedelta(hours=1)
@@ -39,14 +35,12 @@ def scan_minute(job):
                 continue
             keys = [files[b][0] for b in BANDS]
             stamp = scan_time(key)
-            if any(abs(scan_time(k) - stamp) > timedelta(seconds=5) for k in keys):
+            if len({k.rsplit('_s',1)[1].split('_',1)[0] for k in keys}) != 1:
                 error = True
                 continue
             channels = [satellite_band(*files[b], b) for b in (2, 7)] + [infrared]
-            buf = io.BytesIO()
-            Image.fromarray(np.stack(channels, axis=-1)).save(buf, format='PNG')
             return minute, True, dict(slot=iso(stamp), sat=iso(stamp), sector=f'mesoscale-{sector}',
-                                      goes=keys, bands=base64.b64encode(buf.getvalue()).decode())
+                                      goes=keys, **encode_bands(channels))
         except OutsideMap:
             continue
         except (ValueError, OSError, KeyError) as exc:

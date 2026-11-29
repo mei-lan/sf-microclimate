@@ -19,7 +19,7 @@
   // the few names shown on the whole-city view; zoomed in, every neighbourhood is named
   const WIDE = [['Pacific Ocean', 37.765, -122.583], ['Ocean Beach', 37.758, -122.510], ['Sunset', 37.753, -122.490], ['Richmond', 37.779, -122.490], ['Downtown', 37.783, -122.397],
     ['Mission', 37.757, -122.418], ['Bayview', 37.730, -122.388]];
-  const WORD = { fog: 'Fog', rain: 'Rain', cloudy: 'Cloudy', sun: 'Sun', clear: 'Clear' };
+  const WORD = { fog: 'Low cloud or fog', rain: 'Rain', cloudy: 'Cloudy', sun: 'Sun', clear: 'Clear' };
   const KIND = { bus: 'bus', trolley: 'trolleybus', lrv: 'Muni Metro', streetcar: 'streetcar', cablecar: 'cable car', other: 'ferry or train' };
 
   const params = new URLSearchParams(location.search);
@@ -81,10 +81,11 @@
 
   function label(w) {
     const d = realClock(), sf = { timeZone: 'America/Los_Angeles' };
+    const stale = w.live && Date.now()-w.tSat > SFRECENT.maxAge(w.sector);
     $('now').textContent = w.replay
       ? 'Replay · ' + d.toLocaleDateString('en-GB', { ...sf, day: 'numeric', month: 'long', year: 'numeric' })
         + ', ' + d.toLocaleTimeString([], { ...sf, hour: 'numeric', minute: '2-digit' }) + (w.radarOnly ? ' · real radar data' : ' · real satellite data')
-      : w.live ? 'Live · '+(w.tSat ? scanTime.format(w.tSat) : fmt(d)) : 'Demo · made-up weather · ' + fmt(d);
+      : w.live ? (stale ? 'Last scan · ' : 'Live · ')+(w.tSat ? scanTime.format(w.tSat) : fmt(d)) : 'Demo · made-up weather · ' + fmt(d);
     if (hourOverride != null) $('now').textContent = (w.live ? 'Live weather' : w.replay ? 'Replay weather' : 'Demo weather') + ' · light set to ' + hourText(hourOverride);
     if (w.archived) $('now').textContent = 'Replay · ' + scanTime.format(w.time);
     $('satellite').hidden = !w.infrared;
@@ -128,6 +129,7 @@
     if ((mode === 'satellite' && !w.infrared) || (mode === 'radar' && !w.radarImage)) mode = '';
     R.setWeather(w);
     window.SFSTATE = w;
+    if (w.live && w.goes) updateFiles(w);
     elev = WX.sun(realClock(), 37.77, -122.44).elev;
     label(w);
   }
@@ -468,7 +470,7 @@
   function updateTimeline() {
     if (historyOpen) return;
     const end = published.at(-1)?.ms || 0;
-    // The archive can catch up to (or pass) the live tile feed. Reserve the
+    // The archive can catch up to (or pass) the live scan. Reserve the
     // live slider position for its scan, so Left always goes back in time.
     const cutoff = liveFrame?.tSat ? +liveFrame.tSat - 1000 : Infinity;
     const merged = published.concat(recent.filter(f=>f.ms>end))

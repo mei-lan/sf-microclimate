@@ -6,7 +6,7 @@ window.SFRECENT = (() => {
   let worker, nextId=0;
   function work(input) {
     if (!worker) {
-      worker=new Worker('scan-worker.js?v=1');
+      worker=new Worker('scan-worker.js?v=2');
       worker.onmessage=({data})=>{
         const req=requests.get(data.id);
         if (!req) return;
@@ -48,11 +48,13 @@ window.SFRECENT = (() => {
     const groups=await Promise.all(['02','07','13'].map(b=>files(GOES,prefix+b+'_G18_')));
     const scans=new Map();
     groups.forEach((group,i)=>{for (const file of group) {
-      const s=file.key.match(/_s(\d{13})/)[1], minute=hour+Number(s.slice(9,11))*MIN;
-      if (!scans.has(minute)) scans.set(minute,[]);
-      scans.get(minute)[i]={...file,ms:minute+Number(s.slice(11))*1000};
+      // A minute can contain multiple starts. Only join identical acquisition IDs.
+      const start=file.key.match(/_s(\d{14})_/)[1];
+      const ms=hour+Number(start.slice(9,11))*MIN+Number(start.slice(11,13))*1000;
+      if (!scans.has(start)) scans.set(start,[]);
+      scans.get(start)[i]={...file,ms};
     }});
-    return [...scans.values()].filter(f=>f[0]&&f[1]&&f[2]&&f.every(b=>Math.abs(b.ms-f[2].ms)<=5000)).map(f=>({
+    return [...scans.values()].filter(f=>f[0]&&f[1]&&f[2]).map(f=>({
       sector,ms:f[2].ms,slot:new Date(f[2].ms).toISOString(),sat:new Date(f[2].ms).toISOString(),
       goes:f.map(b=>b.key),sizes:f.map(b=>b.size),header:f[2],direct:true
     }));
@@ -122,5 +124,35 @@ window.SFRECENT = (() => {
     }));
     return result.sort((a,b)=>a.ms-b.ms);
   }
-  return {list,pixels:async ref=>(await work({keys:ref.goes,sizes:ref.sizes})).pixels};
+  async function readBands(ref) {
+    return (await work({keys:ref.goes,sizes:ref.sizes})).bands;
+  }
+
+  const maxAge = sector => (sector === 'conus' ? 18 : 4) * MIN;
+  let lastScan;
+  async function latest(now = Date.now()) {
+    const sectors = ['mesoscale-1','mesoscale-2','conus'];
+    const jobs = [];
+    for (const sector of sectors) {
+      const firstHour = Math.floor((now-maxAge(sector))/HOUR)*HOUR;
+      for (let hour=firstHour; hour<=now; hour+=HOUR) jobs.push(catalog(hour,sector));
+    }
+    const results = await Promise.allSettled(jobs);
+    const candidates = results.filter(r=>r.status==='fulfilled').flatMap(r=>r.value);
+    if (lastScan) candidates.push(lastScan.ref);
+    const fresh = candidates.filter(ref=>ref.ms<=now && now-ref.ms<=maxAge(ref.sector));
+    fresh.sort((a,b)=>b.ms-a.ms || Number(a.sector==='conus')-Number(b.sector==='conus'));
+    let failure;
+    for (const ref of fresh) {
+      if (ref.header.key === lastScan?.ref.header.key) return lastScan;
+      try {
+        if (!await verified(ref)) continue;
+        const bands = await readBands(ref);
+        lastScan = {ref,bands};
+        return lastScan;
+      } catch (e) { failure = e; }
+    }
+    throw failure || Error('No recent complete NOAA scan covers San Francisco');
+  }
+  return {list,latest,readBands,maxAge};
 })();
