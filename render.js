@@ -182,20 +182,21 @@
   let wx = null, coverage = 0, anyRain = false, anyFog = false, anyShade = false;
   const shadeG = new Uint8Array(SG * SG), wetG = new Uint8Array(SG * SG), fogShadeG = new Uint8Array(SG * SG);
   const fogNear = new Uint8Array(SG * SG);   // any fog in or next to this cell: lets the fog pass skip clear areas
-  function despeckle(a, min) {      // fog patches under about 2 km2 are noise at this scale
+  function despeckle(a, min, thr, fill) {      // patches under about 2 km2 are noise at this scale
+    thr = thr || 0.3; fill = fill || 0;
     const seen = new Uint8Array(WG * WG), out = Float32Array.from(a);
     for (let s0 = 0; s0 < WG * WG; s0++) {
-      if (seen[s0] || a[s0] < 0.3) continue;
+      if (seen[s0] || a[s0] < thr) continue;
       const comp = [s0]; seen[s0] = 1;
       for (let q = 0; q < comp.length; q++) {
         const k = comp[q], x = k % WG, y = (k / WG) | 0;
         for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
           const nx = x + dx, ny = y + dy, n = ny * WG + nx;
-          if (nx < 0 || ny < 0 || nx >= WG || ny >= WG || seen[n] || a[n] < 0.3) continue;
+          if (nx < 0 || ny < 0 || nx >= WG || ny >= WG || seen[n] || a[n] < thr) continue;
           seen[n] = 1; comp.push(n);
         }
       }
-      if (comp.length < min) for (const k of comp) out[k] = 0;
+      if (comp.length < min) for (const k of comp) out[k] = fill;
     }
     return out;
   }
@@ -213,12 +214,12 @@
   }
   const deck1 = () => 8 + Math.round(2 * smooth(0.15, 0.7, coverage));     // fog top, level-1 pixels
   function setWeather(w) {
-    w = Object.assign({}, w, { fog: soften(despeckle(w.fog, 10)) });
+    w = Object.assign({}, w, { fog: soften(despeckle(w.fog, 10)), cloud: despeckle(w.cloud, 12, 0.5, 0.3) });
     wx = w;
     let sum = 0, grey = 0;
     anyRain = anyFog = false;
     for (let k = 0; k < WG * WG; k++) {
-      sum += w.fog[k] > 0.5 ? 1 : 0; grey += w.cloud[k] >= 0.4 ? 1 : 0;
+      sum += w.fog[k] > 0.5 ? 1 : 0; grey += w.cloud[k] >= 0.5 ? 1 : 0;
       if (w.rain[k] > 0.1) anyRain = true;
       if (w.fog[k] > 0.3) anyFog = true;
     }
@@ -227,7 +228,7 @@
     for (let j = 0; j < SG; j++) for (let i = 0; i < SG; i++) {
       const u = (i + 0.5) / 2, v = (j + 0.5) / 2, k = j * SG + i;
       const c = sampleGrid(w.cloud, u, v), r = sampleGrid(w.rain, u, v);
-      shadeG[k] = 255 * Math.max(smooth(0.4, 0.7, c), smooth(0.04, 0.3, r));
+      shadeG[k] = 255 * Math.max(smooth(0.5, 0.75, c), smooth(0.04, 0.3, r));
       fogShadeG[k] = 150 * smooth(0.3, 0.6, sampleGrid(w.fog, u, v));
       wetG[k] = 255 * smooth(0.08, 0.36, r);
     }
@@ -509,7 +510,7 @@
     const eye = k([70, 78, 104]), cheek = [240, 160, 170];
     for (const s of slots) {
       const c = sampleGrid(wx.cloud, s.u, s.v), r = sampleGrid(wx.rain, s.u, s.v);
-      if (c < 0.4 || c <= s.th) continue;
+      if (c < 0.5 || c <= s.th) continue;
       const [gx, gy] = groundXY(s.u, s.v);
       const cy = Math.round((gy - ALT) * S) - ay0, cx = Math.round(gx * S) + Math.round(Math.sin(t * 0.2 + s.bob) * 2) * sc - ax0;
       for (const [n, dx, dy] of [[0, -15, -7], [1, 13, -5], [2, -2, 0]]) {
@@ -716,7 +717,7 @@
     const f = sampleGrid(wx.fog, u, v), c = sampleGrid(wx.cloud, u, v), r = sampleGrid(wx.rain, u, v);
     if (r > 0.12) return 'rain';
     if (f > 0.45) return 'fog';
-    if (c >= 0.4) return 'cloudy';
+    if (c >= 0.5) return 'cloudy';
     return elev > -1 ? 'sun' : 'clear';
   }
 

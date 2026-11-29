@@ -270,8 +270,8 @@
   function hover(p, tapped) {
     const hit = R.pick(p[0], p[1]), tip = $('tip');
     let text = '';
-    // with routes switched on, tapping a vehicle shows just its line; tapping elsewhere brings them all back
-    if (tapped && R.routes.on) R.routes.only = hit.vehicle ? hit.vehicle.route : null;
+    // tapping a vehicle shows just its line and the vehicles on it; tapping elsewhere brings them all back
+    if (tapped) R.routes.only = hit.vehicle ? hit.vehicle.route : null;
     if (hit.vehicle) text = hit.vehicle.title + ' · ' + (KIND[hit.vehicle.kind] || 'transit');
     else if (hit.lat != null) {
       let best = null, bd = 1.3;                 // km

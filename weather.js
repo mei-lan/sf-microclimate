@@ -136,7 +136,13 @@
     const day = smooth(2, 9, s.elev), night = 1 - smooth(-7, -2, s.elev);
     let fog = 0, cloud = 0;
     if (colder > CFG.coldTop) {
-      const thickIR = smooth(22, 45, colder);
+      let thickIR = smooth(26, 48, colder);
+      // Thin cirrus looks cold at 10.3 um but lets the warm ground through at 3.9 um, so it reads a few
+      // degrees warmer there. That is high, see-through cloud (stars still out), not an overcast.
+      // Only trusted for moderately cold tops; very cold tops are thick whatever 3.9 um says.
+      if (colder < 45) thickIR *= 1 - smooth(0, 2.5, s.T7 - s.T13);
+      // A solid deck of water cloud above the marine layer reads colder at 3.9 um instead, like fog does.
+      thickIR = Math.max(thickIR, 0.7 * smooth(0.6, 1.6, s.T13 - s.T7));
       const thickVis = smooth(0.45, 0.75, Rn);
       const thick = day * Math.max(thickVis, thickIR * 0.6) + (1 - day) * thickIR;
       cloud = 0.25 + 0.75 * thick;

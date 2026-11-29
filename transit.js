@@ -126,7 +126,7 @@
         fleet.set(id, v);
       } // else: same reported spot, so any glide in progress carries on undisturbed
       if (typeof p.bearing === 'number') v.heading = ((p.bearing % 360) + 360) % 360;
-      v.cat = cat; v.route = tag; v.title = titleOf(agency, tag, info);
+      v.cat = cat; v.route = agency === 'SF' ? tag : routeId; v.title = titleOf(agency, tag, info);
       v.kind = kindOf(agency, tag, e.route_type, vehicleId);
       v.rx = now; v.ageAtRx = e.timestamp ? Math.max(0, refSec - e.timestamp) : 0;
     });
