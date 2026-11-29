@@ -93,6 +93,12 @@
     L1 = { base, meta };
     buildPuffs();
     buildShoreline();
+    const water = new Uint8Array(NC*NC);
+    for (let j=0; j<NC; j++) for (let i=0; i<NC; i++) {
+      const [x,y]=groundXY(i+0.5,j+0.5);
+      water[j*NC+i] = L1.meta[(y*W1+x)*4+1] & 128;
+    }
+    tidalField = window.SFCurrents.createField(M,water);
   }
 
   // ---- geometry ------------------------------------------------------------------
@@ -301,13 +307,13 @@
     canvas.width = bw; canvas.height = bh;
   }
 
+  let tidalField;
   const SHADE = [0.78, 0.83, 0.92], WET = [0.90, 0.92, 0.95];
   function drawGround(out, g, t) {
     const Lw = W1 * S, Lh = H1 * S, OXs = OX1 * S, TOPs = TOP1 * S, halfTW = 4 * S, halfTH = 2 * S;
     const sh = [lerp(1, SHADE[0], g.day), lerp(1, SHADE[1], g.day), lerp(1, SHADE[2], g.day)];
     const mul = g.mul, sky = g.sky, lightsOn = g.lights * 255, deck = (deck1() + 3) * S;
-    const drift = Math.floor(t * 2.5), blink = Math.floor(t * 1.2), beacon = Math.floor(t * 1.1) % 2 === 0;
-    const sunny = g.day > 0.5;
+    const blink = Math.floor(t * 1.2), beacon = Math.floor(t * 1.1) % 2 === 0;
     let tile = null, ttx = -1, tty = -1, tok = false;
     // sky everywhere first, then only the part of the window the map actually covers
     new Uint32Array(out.buffer).fill((255 << 24) | (Math.round(sky[2]) << 16) | (Math.round(sky[1]) << 8) | Math.round(sky[0]));
@@ -345,7 +351,6 @@
         hbuf[k] = hgt; mbuf[k] = mat | ((m1 & 0x40) >> 2);     // +16: part of something tall
         // where on the ground is this pixel, and what is the weather there
         const a = (X + 0.5 - OXs) / halfTW, bb = (Y + hgt + 0.5 - TOPs) / halfTH;
-        let shaded = false;
         if (anyShade && mat !== MAT.SKIRT) {
           const fu = clamp(a + bb - 0.5, 0, SG - 1.001), fv = clamp(bb - a - 0.5, 0, SG - 1.001);
           const i0 = fu | 0, j0 = fv | 0, tx = fu - i0, ty = fv - j0, q = j0 * SG + i0;
@@ -353,17 +358,12 @@
           let sd = shadeG[q] * w00 + shadeG[q + 1] * w10 + shadeG[q + SG] * w01 + shadeG[q + SG + 1] * w11;
           if (hgt <= deck) sd = Math.max(sd, fogShadeG[q] * w00 + fogShadeG[q + 1] * w10 + fogShadeG[q + SG] * w01 + fogShadeG[q + SG + 1] * w11);
           const wv = (wetG[q] * w00 + wetG[q + 1] * w10 + wetG[q + SG] * w01 + wetG[q + SG + 1] * w11) / 255;
-          if (sd > 4) { sd /= 255; r *= 1 - (1 - sh[0]) * sd; gg *= 1 - (1 - sh[1]) * sd; b *= 1 - (1 - sh[2]) * sd; shaded = sd > 0.5; }
+          if (sd > 4) { sd /= 255; r *= 1 - (1 - sh[0]) * sd; gg *= 1 - (1 - sh[1]) * sd; b *= 1 - (1 - sh[2]) * sd; }
           if (wv > 0.02) { r += (lerp(r * WET[0], 120, 0.3) - r) * wv; gg += (lerp(gg * WET[1], 130, 0.3) - gg) * wv; b += (lerp(b * WET[2], 152, 0.3) - b) * wv; }
         }
         r *= mul[0]; gg *= mul[1]; b *= mul[2];
-        if (mat === MAT.WATER || mat === MAT.FOAM) {
-          if (mat === MAT.FOAM) {
-            if (hash((X / S) | 0, (Y / S) | 0, blink) < 0.4) { r *= 0.82; gg *= 0.92; b *= 0.97; }
-          } else if (S === 1) {
-            const h = hash((X + drift) >> 1, Y, 3);
-            if (h < 0.014) { const up = sunny && !shaded && h < 0.003 ? 1.7 : 1.16; r = r * up + (up > 1.5 ? 40 : 0); gg *= up; b *= up; }
-          } else if (sunny && !shaded && hash(X >> 1, Y, blink) < 0.0016) { r = 255; gg = 255; b = 255; }
+        if (mat === MAT.FOAM) {
+          if (hash((X / S) | 0, (Y / S) | 0, blink) < 0.4) { r *= 0.82; gg *= 0.92; b *= 0.97; }
         } else if (lightsOn > 0 && mat >= MAT.WINDOW && mat <= MAT.WHITE) {
           if (mat === MAT.BEACON) { if (beacon) { r = 255; gg = 70; b = 60; } }
           else if (hash(X, Y, 77) * 255 < lightsOn) {
@@ -381,6 +381,47 @@
         if (hbuf[k] >= 0) continue;
         const v = 150 + hash(i, 3, 5) * 105 * g.night, o = k * 4;
         out[o] = v; out[o + 1] = v; out[o + 2] = Math.min(255, v + 20);
+      }
+    }
+  }
+
+  // Short-lived glints mark the flow. Seed them in map coordinates so panning
+  // doesn't drag the water with the camera. Clip every pixel under boats and land.
+  function drawWaterMotion(out, t, when) {
+    tidalField.update(when);
+    const detail=Math.sqrt(S), spacing=Math.round(12*detail);
+    const margin=spacing*4;
+    function glint(x,y,strength) {
+      const bx=x-ax0, by=y-ay0;
+      if (bx<0 || by<0 || bx>=bw || by>=bh) return;
+      const k=by*bw+bx;
+      if (mbuf[k]!==MAT.WATER || hbuf[k]!==0) return;
+      const o=k*4;
+      out[o]+=(out[o]*0.85+22)*strength;
+      out[o+1]+=(out[o+1]*0.47+15)*strength;
+      out[o+2]+=(out[o+2]*0.30+12)*strength;
+    }
+    for (let j=Math.floor((ay0-margin)/spacing); j*spacing<ay0+bh+margin; j++) {
+      for (let i=Math.floor((ax0-margin)/spacing); i*spacing<ax0+bw+margin; i++) {
+        const x=(i+hash(i,j,61))*spacing, y=(j+hash(i,j,62))*spacing;
+        const a=(x/S-OX1)/4, b=(y/S-TOP1)/2;
+        const u=Math.floor((b+a)/2), v=Math.floor((b-a)/2);
+        if (u<0 || v<0 || u>=NC || v>=NC) continue;
+        const cell=v*NC+u, vx=tidalField.dx[cell], vy=tidalField.dy[cell];
+        const period=5+hash(i,j,63)*3, phase=(t/period+hash(i,j,64))%1;
+        const strength=Math.min(1,phase*5,(1-phase)*5)*(0.45+0.55*hash(i,j,65));
+        // At slack or with no prediction the glint just brightens and fades in place.
+        const age=(phase-0.5)*period*detail;
+        const px=Math.round(x+age*vx), py=Math.round(y+age*vy);
+        glint(px,py,strength);
+        if (S>1) glint(px+1,py,strength*0.7);
+        const speed=Math.hypot(vx,vy);
+        if (speed>0.3) {
+          const length=Math.min(4,Math.ceil(speed*detail*0.65));
+          for (let k=1; k<=length; k++) {
+            glint(px-Math.round(k*vx/speed),py-Math.round(k*vy/speed),strength*0.6*(1-k/(length+1)));
+          }
+        }
       }
     }
   }
@@ -942,6 +983,7 @@
       drawScan(source);
     } else {
       drawGround(out, g, tSec);
+      drawWaterMotion(out, tSec, wx.tSat || wx.time || when);
       drawFog(out, g);
       drawRain(out, g, tSec);
       drawVehicles(out, g, Date.now());
