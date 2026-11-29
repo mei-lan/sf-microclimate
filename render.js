@@ -167,7 +167,7 @@
     const mix3 = (p, q) => [lerp(p[0], q[0], t), lerp(p[1], q[1], t), lerp(p[2], q[2], t)];
     const g = {
       mul: mix3(a[1], b[1]), sky: mix3(a[2], b[2]),
-      whiteFaces: elev < -3,  // same solar elevation as the map’s dark palette
+      darkPalette: elev < -3,  // same solar elevation as the map’s dark palette
       fog: a[3].map((c, i) => mix3(c, b[3][i]).map(Math.round)),
       lights: 1 - smooth(-6, 1.5, elev), day: smooth(-2, 8, elev), night: 1 - smooth(-10, -4, elev),
     };
@@ -442,7 +442,7 @@
       }
     }
     // sleepy faces riding on the biggest billows
-    const eye = g.whiteFaces ? [255, 255, 255] : [pal[3][0] * 0.45, pal[3][1] * 0.47, pal[3][2] * 0.6], cheek = [246, 160, 170];
+    const eye = [pal[3][0] * 0.45, pal[3][1] * 0.47, pal[3][2] * 0.6], cheek = [246, 160, 170];
     const x0p = (ax0 - OXs) / S - ox, y0p = (ay0 - TOPs) / S + oy;
     const marked = new Set();
     function paintFace(bx,sy,kind) {
@@ -714,13 +714,15 @@
         sampleGrid(wx.cloud,u+du+0.8,v+dv-0.8)));
       const fx = u+du*room, fy = v+dv*room;
       const left = Math.round(4*(fx-fy))-3, top = Math.round(2*(fx+fy))-1;
-      const faceAlpha = light*(0.40+0.55*smooth(0.085,0.65,sampleGrid(wx.cloud,u,v)));
+      // Use the veil's own opacity at the moving face, before the whole layer is dimmed for night or zoom.
+      const cell = clamp(Math.floor(fy),0,NC-1)*NC + clamp(Math.floor(fx),0,NC-1);
+      const wispyAtNight = g.darkPalette && cloudPixels.data[4*cell+3] < 255*0.35;
+      const ink = wispyAtNight ? '#fff' : '#505a73';
+      ctx.globalAlpha = light*(0.40+0.55*smooth(0.085,0.65,sampleGrid(wx.cloud,u,v)));
       for (let r = 0; r < rows.length; r++) for (let c = 0; c < rows[r].length; c++) {
         const ch = rows[r][c];
         if (ch === '.') continue;
-        const white = g.whiteFaces && ch !== 'c';
-        ctx.globalAlpha = white ? 0.94 : faceAlpha;
-        ctx.fillStyle = white ? '#fff' : ch === 'c' ? '#e6a1b1' : '#505a73';
+        ctx.fillStyle = ch === 'c' ? '#e6a1b1' : ink;
         ctx.fillRect(left+c,top+r,1,1);
       }
     }
