@@ -60,7 +60,7 @@
     if (!LV[S].set.has(tx + '_' + ty)) return null;
     tiles.set(key, 'loading');
     const s = document.createElement('script');
-    s.src = tileBase + S + '/' + tx + '_' + ty + '.js';
+    s.src = tileBase + S + '/' + tx + '_' + ty + '.js' + (window.SFVER ? '?v=' + window.SFVER : '');
     s.onload = () => s.remove();
     s.onerror = () => { tiles.delete(key); s.remove(); };
     document.head.appendChild(s);
