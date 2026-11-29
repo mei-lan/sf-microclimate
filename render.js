@@ -145,9 +145,9 @@
     if (xi < 0 || yi < 0 || xi >= W1 || yi >= H1) return 0;
     return L1.meta[(yi * W1 + xi) * 4 + 2];
   }
-  function llToScreen(lat, lon, lift, satellite) {
+  function llToScreen(lat, lon, lift, source) {
     const [u, v] = llToUV(lat, lon), [x, y] = groundXY(u, v);
-    return toScreen(x, satellite ? y - ALT : y - terrainAt(u, v) - (lift || 0));
+    return toScreen(x, source ? y - (source === "radar" ? 0 : ALT) : y - terrainAt(u, v) - (lift || 0));
   }
 
   // ---- time of day --------------------------------------------------------------------------
@@ -522,18 +522,23 @@
     }
   }
 
-  function projectCloudPlane() {
+  function projectCloudPlane(altitude = ALT) {
     const step = NC * S / SG;
-    ctx.setTransform(4 * step, 2 * step, -4 * step, 2 * step, OX1 * S - ax0, (TOP1 - ALT) * S - ay0);
+    ctx.setTransform(4 * step, 2 * step, -4 * step, 2 * step, OX1 * S - ax0, (TOP1 - altitude) * S - ay0);
   }
 
-  function drawScan() {
+  function drawScan(source) {
     ctx.fillStyle = '#191d29';
     ctx.fillRect(0, 0, bw, bh);
     ctx.save();
-    projectCloudPlane();
+    const radar = source === 'radar';
+    projectCloudPlane(radar ? 0 : ALT);
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(wx.infrared, 0, 0, SG, SG);
+    if (radar) {
+      ctx.fillStyle = '#253343';
+      ctx.fillRect(0, 0, SG, SG);
+    }
+    ctx.drawImage(radar ? wx.radarImage : wx.infrared, 0, 0, SG, SG);
     ctx.strokeStyle = '#dba752';
     ctx.lineWidth = 0.65 * dpr / cam.z;
     ctx.stroke(shoreline);
@@ -738,7 +743,7 @@
   }
 
   // ---- frame -----------------------------------------------------------------------------------------------------------
-  function frame(tSec, when, satellite) {
+  function frame(tSec, when, source) {
     if (!wx || !ctx || !L1) return null;
     frameNo++;
     S = levelFor(cam.z);
@@ -748,8 +753,8 @@
     const fx = cam.x * S - vw / (2 * artPx), fy = cam.y * S - vh / (2 * artPx);
     ax0 = Math.floor(fx); ay0 = Math.floor(fy);
     const sp = WX.sun(when, (M.N + M.S) / 2, (M.E + M.W) / 2), g = grade(sp.elev), out = img.data;
-    if (satellite && wx.infrared) {
-      drawScan();
+    if (source) {
+      drawScan(source);
     } else {
       drawGround(out, g, tSec);
       drawFog(out, g, tSec);

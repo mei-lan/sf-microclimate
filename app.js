@@ -42,6 +42,7 @@
     return hourOverride == null ? d : atSFHour(d, hourOverride);
   }
   function realClock() {
+    if (current && current.archived) return current.time;
     if (fixed) return new Date(fixed);
     if (scene === 'replay' && window.SFREPLAY) return new Date(window.SFREPLAY.when);
     if (scene === 'rainreplay' && window.SFREPLAY_RAIN) return new Date(window.SFREPLAY_RAIN.when);
@@ -49,7 +50,9 @@
     return new Date();
   }
   const fmt = d => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  let elev = 0, current = null, satellite = false;
+  let elev = 0, current = null, liveFrame = null, mode = '';
+  let historyOpen = false, frames = [], frameIndex = 0, generation = 0, timer = 0, playing = false;
+  const decoded = new Map();
   const scanTime = new Intl.DateTimeFormat('en-US', {
     timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric',
     hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
@@ -82,24 +85,33 @@
         + ', ' + d.toLocaleTimeString([], { ...sf, hour: 'numeric', minute: '2-digit' }) + (w.radarOnly ? ' · real radar data' : ' · real satellite data')
       : w.live ? d.toLocaleDateString([], { weekday: 'long' }) + ' ' + fmt(d) : 'Demo · made-up weather · ' + fmt(d);
     if (hourOverride != null) $('now').textContent = (w.live ? 'Live weather' : w.replay ? 'Replay weather' : 'Demo weather') + ' · light set to ' + hourText(hourOverride);
+    if (w.archived) $('now').textContent = 'Replay · ' + scanTime.format(w.time);
     $('satellite').hidden = !w.infrared;
-    $('scanLegend').hidden = !satellite;
-    if (satellite) {
+    $('radar').hidden = !w.radarImage;
+    $('satellite').setAttribute('aria-pressed', String(mode === 'satellite'));
+    $('radar').setAttribute('aria-pressed', String(mode === 'radar'));
+    $('radarLegend').hidden = mode !== 'radar';
+    $('scanLegend').hidden = mode !== 'satellite';
+    if (mode === 'satellite') {
       $('now').textContent = w.tSat ? scanTime.format(w.tSat) : 'Scan time unavailable';
       $('summary').textContent = 'GOES-18 infrared · 10.3 µm';
+    } else if (mode === 'radar') {
+      $('now').textContent = w.tRadar ? scanTime.format(w.tRadar) : 'Scan time unavailable';
+      $('summary').textContent = w.radarSource + (w.radarImage.hasEcho ? '' : ' · No echoes over SF');
     } else {
       $('summary').innerHTML = describe();
     }
     const parts = [], now = new Date();
-    if (w.live) {
+    if (w.live || w.archived) {
       if (w.tSat) parts.push('Satellite ' + fmt(w.tSat));
       if (w.tRadar) parts.push('radar ' + fmt(w.tRadar > now ? now : w.tRadar));
     }
+    if (w.archived) parts.push(w.station ? w.station.id + ' ' + w.station.c + ' °C' : 'Surface temperature estimated');
     const ts = w.live && T && T.status();
     if (ts && ts.ok) parts.push(ts.count + ' buses and trains live');
     else if (ts && ts.error) parts.push('transit feed down');
     $('src').textContent = parts.join(' · ') || ' ';
-    $('src').style.display = parts.length && !satellite ? '' : 'none';
+    $('src').style.display = parts.length && !mode ? '' : 'none';
   }
 
   /* A stored real radar frame. Radar says nothing about cloud, so the sky is simply drawn overcast. */
@@ -109,31 +121,38 @@
              time: when, tSat: null, tRadar: when, live: false, replay: true, radarOnly: true };
   }
 
+  function showFrame(w) {
+    current = w;
+    $('map').style.visibility = '';
+    if ((mode === 'satellite' && !w.infrared) || (mode === 'radar' && !w.radarImage)) mode = '';
+    R.setWeather(w);
+    window.SFSTATE = w;
+    elev = WX.sun(realClock(), 37.77, -122.44).elev;
+    label(w);
+  }
+
   async function refresh() {
     try {
       const w = scene === 'replay' ? WX.replay(window.SFREPLAY)
         : scene === 'rainreplay' ? rainReplay()
         : scene === 'night' ? WX.demo('clear', clock())
         : scene ? WX.demo(scene, clock()) : await WX.fetchLive();
-      current = w;
-      R.setWeather(w);
-      window.SFSTATE = w;
-      label(w);
+      liveFrame = w;
+      if (!historyOpen || !current) showFrame(w);
     } catch (e) {
-      $('summary').textContent = 'Live data did not load (' + e.message + '). Retrying in a minute.';
+      if (!historyOpen) $('summary').textContent = 'Live data did not load (' + e.message + '). Retrying in a minute.';
       setTimeout(refresh, 60000);
     }
   }
   /* Radar is checked every minute, on its own, so rain shows up as soon as a new scan is out. */
   async function refreshRadar() {
-    if (scene || !current || !current.live || !WX.fetchRadar || document.hidden) return;
+    if (scene || !liveFrame || !liveFrame.live || !WX.fetchRadar || document.hidden) return;
     try {
       const r = await WX.fetchRadar();
-      if (!current.live || (current.tRadar && r.tRadar && +r.tRadar === +current.tRadar)) return;
-      current = Object.assign({}, current, { rain: r.rain, tRadar: r.tRadar });
-      R.setWeather(current);
-      window.SFSTATE = current;
-      label(current);
+      if (liveFrame.tRadar && r.tRadar && +r.tRadar === +liveFrame.tRadar && r.source === liveFrame.radarSource) return;
+      liveFrame = Object.assign({}, liveFrame, { rain: r.rain, tRadar: r.tRadar, radarSource: r.source, radarImage: r.image,
+        raw: { ...liveFrame.raw, dbz: r.dbz } });
+      if (!historyOpen) showFrame(liveFrame);
     } catch (e) { /* keep the last scan */ }
   }
 
@@ -152,7 +171,7 @@
   function placeLabels() {
     const near = R.cam.z >= 5, w = stage.clientWidth, h = stage.clientHeight;
     for (const l of labelEls) {
-      const [x, y] = R.llToScreen(l.lat, l.lon, l.el.textContent === 'Golden Gate Bridge' ? 30 : near ? 4 : 12, satellite);
+      const [x, y] = R.llToScreen(l.lat, l.lon, l.el.textContent === 'Golden Gate Bridge' ? 30 : near ? 4 : 12, mode);
       const show = (l.set === 'near') === near && x > 30 && y > 20 && x < w - 30 && y < h - 20;
       l.el.style.display = show ? '' : 'none';
       if (show) { l.el.style.left = x.toFixed(1) + 'px'; l.el.style.top = y.toFixed(1) + 'px'; }
@@ -166,7 +185,7 @@
     const busy = ms - lastInput < 400;
     if ((!busy && ms - last < 95) || document.hidden) return;
     last = ms;
-    const info = R.frame(still ? Number(still) : ms / 1000, clock(), satellite);
+    const info = R.frame(still ? Number(still) : ms / 1000, clock(), mode);
     if (!info) return;
     placeLabels();
     const key = Math.round(info.sun.elev * 4) + '/' + Math.round(info.overcast * 10) + '/' + Math.round(info.fog * 10);
@@ -234,7 +253,7 @@
   });
 
   function hover(p, tapped) {
-    if (satellite) return;
+    if (mode) return;
     const hit = R.pick(p[0], p[1]), tip = $('tip');
     let text = '';
     // tapping a vehicle shows just its line and the vehicles on it; tapping one again, or anywhere else, brings them all back
@@ -259,13 +278,107 @@
     R.setView(288 + (u - v) * 4, 40 + (u + v) * 2 - 6, z);
     lastInput = performance.now();
   }
-  $('satellite').addEventListener('click', () => {
-    if (!current || !current.infrared) return;
-    satellite = !satellite;
-    $('satellite').setAttribute('aria-pressed', String(satellite));
-    $('tip').style.display = 'none';
-    label(current);
-  });
+  for (const source of ['satellite', 'radar']) {
+    $(source).addEventListener('click', () => {
+      mode = mode === source ? '' : source;
+      $('tip').style.display = 'none';
+      if (current) label(current);
+    });
+  }
+
+  function stopPlayback() {
+    playing = false;
+    clearTimeout(timer);
+    $('play').textContent = 'Play';
+  }
+
+  function updateFiles(entry) {
+    const links = $('fileLinks');
+    links.replaceChildren();
+    const add = (label, url) => {
+      const link = document.createElement('a');
+      link.textContent = label; link.href = url; link.target = '_blank'; link.rel = 'noopener';
+      links.appendChild(link);
+    };
+    entry.goes.forEach((key, i) => add(['Visible', '3.9 µm', '10.3 µm'][i], 'https://noaa-goes18.s3.amazonaws.com/' + key));
+    add('Radar', 'https://noaa-mrms-pds.s3.amazonaws.com/' + entry.mrms);
+    if (entry.station) links.append(document.createTextNode(entry.station.id + ' · ' + entry.station.c + ' °C · ' + scanTime.format(new Date(entry.station.time))));
+    $('files').hidden = false;
+  }
+
+  async function selectFrame(index) {
+    const ticket = ++generation, entry = frames[index];
+    frameIndex = index;
+    $('scrub').value = index;
+    const stamp = scanTime.format(new Date(entry.slot));
+    $('scrub').setAttribute('aria-valuetext', stamp);
+    try {
+      let w = decoded.get(entry.slot);
+      if (!w) {
+        w = await WX.archiveFrame(entry);
+        if (ticket !== generation) return;
+        decoded.set(entry.slot, w);
+      }
+      showFrame(w);
+      updateFiles(entry);
+      const newest = new Date(frames[frames.length-1].slot);
+      const stale = Date.now() - newest > 90 * 60000;
+      $('historyStatus').textContent = stamp + ' · 30 min steps' + (frames.length < 49 ? ' · gaps in archive' : '')
+        + (stale ? ' · archive ends ' + scanTime.format(newest) : '');
+      if (playing) {
+        clearTimeout(timer);
+        timer = setTimeout(() => selectFrame((index + 1) % frames.length), 950);
+      }
+    } catch (error) {
+      if (ticket !== generation) return;
+      stopPlayback();
+      $('historyStatus').textContent = 'Could not read ' + stamp + '. Choose another time.';
+    }
+  }
+
+  function leaveHistory() {
+    historyOpen = false; generation++;
+    stopPlayback();
+    $('timeline').hidden = true;
+    $('historyBtn').setAttribute('aria-expanded', 'false');
+    if (liveFrame) showFrame(liveFrame);
+    else { current = window.SFSTATE = null; $('map').style.visibility = 'hidden'; refresh(); }
+  }
+
+  async function openHistory() {
+    historyOpen = true;
+    const ticket = ++generation;
+    $('timeline').hidden = false;
+    $('historyBtn').setAttribute('aria-expanded', 'true');
+    $('files').hidden = true;
+    $('play').disabled = $('scrub').disabled = true;
+    $('historyStatus').textContent = 'Loading observations…';
+    try {
+      const url = 'https://raw.githubusercontent.com/mei-lan/sf-microclimate/weather-history/observations.json';
+      const response = await fetch(url, { cache: 'no-cache' });
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const archive = await response.json();
+      if (ticket !== generation) return;
+      if (archive.version !== 1 || !archive.frames.length) throw new Error('Empty archive');
+      frames = archive.frames;
+      decoded.clear();
+      $('scrub').max = frames.length - 1;
+      $('play').disabled = $('scrub').disabled = false;
+      playing = true; $('play').textContent = 'Pause';
+      await selectFrame(0);
+    } catch (error) {
+      if (ticket === generation) $('historyStatus').textContent = 'Archive unavailable. Return to Live and try again.';
+    }
+  }
+
+  $('historyBtn').hidden = !!scene;
+  $('historyBtn').onclick = () => historyOpen ? leaveHistory() : openHistory();
+  $('goLive').onclick = leaveHistory;
+  $('scrub').oninput = () => { stopPlayback(); selectFrame(Number($('scrub').value)); };
+  $('play').onclick = () => {
+    if (playing) stopPlayback();
+    else { playing = true; $('play').textContent = 'Pause'; selectFrame((frameIndex+1) % frames.length); }
+  };
   $('creditsBtn').addEventListener('click', () => $('credits').classList.toggle('open'));
 
 
@@ -280,13 +393,14 @@
     makeLabels();
     window.addEventListener('resize', () => { R.resize(); R.setView(R.cam.x, R.cam.y, R.cam.z); });
     if (T) T.start();
-    await refresh();
     requestAnimationFrame(loop);
+    await refresh();
     setInterval(() => { if (!scene && !document.hidden) refresh(); }, 5 * 60 * 1000);
     setInterval(refreshRadar, 60 * 1000);
     setInterval(() => { if (current) label(current); }, 5 * 1000);
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden && !scene && current && Date.now() - current.time > 5 * 60 * 1000) refresh();
+      if (document.hidden && playing) stopPlayback();
+      if (!document.hidden && !scene && liveFrame && Date.now() - liveFrame.time > 5 * 60 * 1000) refresh();
     });
   });
 })();

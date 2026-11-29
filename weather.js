@@ -298,16 +298,25 @@
     const d = cx.getImageData(0, 0, nx, ny).data;
     const z = new Float32Array(nx * ny);
     for (let k = 0; k < nx * ny; k++) {
-      z[k] = d[k * 4 + 3] < 128 ? 0 : Math.max(lookup(mrmsInv, [d[k * 4], d[k * 4 + 1], d[k * 4 + 2]]), 0);
+      z[k] = d[k * 4 + 3] < 128 ? NO_ECHO : lookup(mrmsInv, d.subarray(k * 4, k * 4 + 3));
     }
-    const at = (i, j) => z[clamp(j, 0, ny - 1) * nx + clamp(i, 0, nx - 1)];
-    return (lat, lon) => {
+    return mrmsGrid(b, z, w, n, nx, ny, new Date(iso));
+  }
+
+  function mrmsGrid(b, z, w, n, nx, ny, tRadar) {
+    const q = 100;
+    const native = (i, j) => z[clamp(j, 0, ny - 1) * nx + clamp(i, 0, nx - 1)];
+    const at = (i, j) => Math.max(0, native(i, j));
+    const interpolated = (lat, lon) => {
       const x = lon * q - w - 0.5, y = n - lat * q - 0.5;        // in pixels, from pixel centres
       const i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j;
       const v = (at(i, j) * (1 - fx) + at(i + 1, j) * fx) * (1 - fy)
               + (at(i, j + 1) * (1 - fx) + at(i + 1, j + 1) * fx) * fy;
       return v >= 0.25 ? v : NO_ECHO;
     };
+    const result = radarResult((i, j) => interpolated(...cellLatLon(i, j, 0.5, 0.5, b)), tRadar, RADAR.name, 'mrms ' + tRadar.toISOString());
+    result.image = radarImage(b, (lat, lon) => native(Math.floor(lon*q-w), Math.floor(n-lat*q)));
+    return result;
   }
 
   /* Per-cell dBZ -> the radar result. */
@@ -327,8 +336,9 @@
     if (held && held.id === id) return held;                     // same frame as last time
     const tRadar = new Date(iso);
     if (!time && Date.now() - tRadar > STALE_MS) throw new Error('newest MRMS frame is from ' + iso);
-    const z = await mrmsFrame(b, iso);
-    return radarResult((i, j) => z(...cellLatLon(i, j, 0.5, 0.5, b)), tRadar, RADAR.name, id);
+    const result = await mrmsFrame(b, iso);
+    result.id = id;
+    return result;
   }
 
   /* The NEXRAD composite tiles: the live layer, or with a time the archived frame
@@ -345,14 +355,19 @@
       if (held && held.id === id) return held;
     }
     const px = await within(20000, layer(name, encodeURIComponent(id), b), 'radar tiles');
-    return radarResult((i, j) => {
+    const native = (lat, lon) => {
+      const c = px(lat, lon);
+      return c[3] ? lookup(dbzInv, c) : NO_ECHO;
+    };
+    const result = radarResult((i, j) => {
       let dbz = NO_ECHO;
       for (const [fx, fy] of [[0.5, 0.5], [0.2, 0.2], [0.8, 0.2], [0.2, 0.8], [0.8, 0.8]]) {
-        const c = px(...cellLatLon(i, j, fx, fy, b));
-        if (c[3] > 0) dbz = Math.max(dbz, lookup(dbzInv, c));
+        dbz = Math.max(dbz, native(...cellLatLon(i, j, fx, fy, b)));
       }
       return dbz;
     }, tRadar, RADAR.fallback, id);
+    result.image = radarImage(b, native);
+    return result;
   }
 
   let radarHeld = null, radarBusy = null;
@@ -396,29 +411,33 @@
     }
   }
 
-  // Sample the very same C13 tile mosaic used by the classifier, before its 36 × 36
-  // weather grid is built. Keep the scan with this weather result across radar refreshes.
-  function infraredImage(c13) {
-    const [left, top] = tileXY(M.N, M.W, Z), [right, bottom] = tileXY(M.S, M.E, Z);
+  // Use a shared geographic raster for both source views. Its centers include every weather cell center.
+  function sourceImage(bounds, colorAt) {
     const image = document.createElement('canvas');
-    // An odd number of samples per weather cell puts its classifier reading exactly
-    // on an image pixel center while retaining at least the source tile density.
-    const size = span => WG * (2 * Math.ceil((span * 256 / WG - 1) / 2) + 1);
-    image.width = size(right - left);
-    image.height = size(bottom - top);
+    image.width = image.height = WG * 5;
     const ctx = image.getContext('2d'), pixels = ctx.createImageData(image.width, image.height);
     for (let y = 0; y < image.height; y++) {
-      const lat = M.N - (y + 0.5) * (M.N - M.S) / image.height;
+      const lat = bounds.N - (y + 0.5) * (bounds.N - bounds.S) / image.height;
       for (let x = 0; x < image.width; x++) {
-        const color = c13(lat, M.W + (x + 0.5) * (M.E - M.W) / image.width);
-        const temperature = kelvin(lookup(irInv, color)) - 273.15;
-        const k = (y * image.width + x) * 4;
-        // Fixed grayscale ramp from -60 °C (white) to +25 °C (black).
-        pixels.data[k] = pixels.data[k + 1] = pixels.data[k + 2] = 255 * (25 - temperature) / 85;
-        pixels.data[k + 3] = color[3];
+        const lon = bounds.W + (x + 0.5) * (bounds.E - bounds.W) / image.width;
+        pixels.data.set(colorAt(lat, lon), (y * image.width + x) * 4);
       }
     }
     ctx.putImageData(pixels, 0, 0);
+    return image;
+  }
+
+  // Draw the native echo before interpolation, the rain threshold or map smoothing.
+  const echoColors = [[0,0,0,0], [111,131,169,255], [73,172,207,255], [45,190,120,255],
+                      [255,214,64,255], [251,131,62,255], [224,64,85,255]];
+  function radarImage(b, native) {
+    let hasEcho = false;
+    const image = sourceImage(b, (lat, lon) => {
+      const z = native(lat, lon);
+      if (z !== NO_ECHO) hasEcho = true;
+      return echoColors[z === NO_ECHO ? 0 : z < CFG.rainDbz ? 1 : z < 20 ? 2 : z < 30 ? 3 : z < 40 ? 4 : z < 50 ? 5 : 6];
+    });
+    image.hasEcho = hasEcho;
     return image;
   }
 
@@ -431,7 +450,13 @@
       fetchRadar().catch(e => ({ dbz: null, tRadar: null, source: null, error: e.message })),
       stamp('GOES/conus/channel13/GOES-18_C13.json'), surfaceTemp(),
     ]);
-    const when = tSat || new Date();
+    const temperature13 = (lat, lon) => kelvin(lookup(irInv, c13(lat, lon)));
+    return weatherFrame((lat, lon) => reflectance(vis(lat, lon)), (lat, lon) => kelvin(lookup(greyInv, c7(lat, lon))),
+                        temperature13, radar, tSat, tsObs, new Date(), true, (lat, lon) => c13(lat, lon)[3]);
+  }
+
+  function weatherFrame(visible, temperature7, temperature13, radar, tSat, tsObs, time, live, alpha13) {
+    const when = tSat || time;
     const sp = sun(when, (M.N + M.S) / 2, (M.E + M.W) / 2);
     const raw = { R: new Float32Array(WG * WG), T13: new Float32Array(WG * WG),
                   T7: new Float32Array(WG * WG), dbz: new Float32Array(WG * WG) };
@@ -440,12 +465,12 @@
       const k = j * WG + i;
       let R = 0;
       for (const [fx, fy] of [[0.5, 0.5], [0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]]) {
-        R += reflectance(vis(...cellLatLon(i, j, fx, fy))) / 5;
+        R += visible(...cellLatLon(i, j, fx, fy)) / 5;
       }
       const ll = cellLatLon(i, j, 0.5, 0.5);
       raw.R[k] = R;
-      raw.T13[k] = kelvin(lookup(irInv, c13(...ll)));
-      raw.T7[k] = kelvin(lookup(greyInv, c7(...ll)));
+      raw.T13[k] = temperature13(...ll);
+      raw.T7[k] = temperature7(...ll);
       raw.dbz[k] = radar.dbz ? radar.dbz[k] : NO_ECHO;
       warmest = Math.max(warmest, raw.T13[k]);
     }
@@ -456,9 +481,35 @@
       const c = classify({ R: raw.R[k], T13: raw.T13[k], T7: raw.T7[k], dbz: raw.dbz[k], elev: sp.elev, Ts });
       fog[k] = c.fog; cloud[k] = c.cloud; rain[k] = c.rain;
     }
-    return { WG, fog: blur(fog), cloud: blur(cloud), rain: blur(rain), raw, Ts, infrared: infraredImage(c13),
+    const infrared = sourceImage(M, (lat, lon) => {
+      const grey = 255 * (25 - (temperature13(lat, lon) - 273.15)) / 85;
+      return [grey, grey, grey, alpha13 ? alpha13(lat, lon) : 255];
+    });
+    return { WG, fog: blur(fog), cloud: blur(cloud), rain: blur(rain), raw, Ts, infrared, radarImage: radar.image,
              tSat, tRadar: radar.tRadar, radarSource: radar.source, radarError: radar.error || null,
-             time: new Date(), live: true };
+             time, live };
+  }
+
+  async function archiveFrame(entry) {
+    const im = await loadImage('data:image/png;base64,' + entry.bands);
+    const cv = document.createElement('canvas');
+    cv.width = im.width; cv.height = im.height;
+    const ctx = cv.getContext('2d');
+    ctx.drawImage(im, 0, 0);
+    const d = ctx.getImageData(0, 0, im.width, im.height).data;
+    const sample = (lat, lon, band) => {
+      const x = clamp(Math.floor((lon - M.W) / (M.E - M.W) * im.width), 0, im.width-1);
+      const y = clamp(Math.floor((M.N - lat) / (M.N - M.S) * im.height), 0, im.height-1);
+      return d[(y*im.width+x)*4+band];
+    };
+    const echo = Float32Array.from(atob(entry.echo), c => c.charCodeAt(0) ? (c.charCodeAt(0)-65)/2 : NO_ECHO);
+    const radar = mrmsGrid(M, echo, -12254, 3786, 20, 17, new Date(entry.radar));
+    const w = weatherFrame((a,b) => (sample(a,b,0)/255)**2, (a,b) => kelvin(sample(a,b,1)),
+      (a,b) => kelvin(sample(a,b,2)), radar, new Date(entry.sat),
+      entry.station ? entry.station.c + 273.15 : null, new Date(entry.slot), false);
+    w.archived = true;
+    w.station = entry.station;
+    return w;
   }
 
   // ---- demo scenes: the art with made-up weather, clearly labelled ---------------
@@ -491,5 +542,5 @@
              time: new Date(r.when), tSat: new Date(r.when), tRadar: null, live: false, replay: true };
   }
 
-  window.SFWX = { WG, CFG, RADAR, classify, sun, fetchLive, fetchRadar, demo, replay, tileXY };
+  window.SFWX = { WG, CFG, RADAR, classify, sun, fetchLive, fetchRadar, archiveFrame, demo, replay, tileXY };
 })();

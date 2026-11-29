@@ -1,0 +1,37 @@
+name: Refresh SF observations
+on:
+  schedule:
+    - cron: '9,39 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+concurrency:
+  group: sf-weather-history
+  cancel-in-progress: false
+
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: weather-history
+          path: data
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install "numpy>=1.26,<3" "pillow>=10,<14" "h5py>=3.10,<4"
+      - run: python archive/build.py data/observations.json
+      - name: Publish updated observation window
+        working-directory: data
+        run: |
+          git add observations.json
+          if ! git diff --cached --quiet; then
+            git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Refresh SF observation window"
+            git push origin HEAD:weather-history
+          fi

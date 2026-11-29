@@ -16,14 +16,25 @@
   header { position: fixed; left: 10px; top: 10px; max-width: min(520px, calc(100vw - 20px)); box-sizing: border-box; padding: 8px 12px 9px; }
   h1 { font-size: 15px; letter-spacing: .14em; text-transform: uppercase; margin: 0; }
   .heading { display: flex; align-items: center; gap: 18px; justify-content: space-between; }
-  #satellite { font: inherit; color: var(--ink); border: 1px solid var(--soft); border-radius: 20px;
+  .view-button { font: inherit; color: var(--ink); border: 1px solid var(--soft); border-radius: 20px;
     background: transparent; padding: 3px 9px; cursor: pointer; position: relative; }
-  #satellite::after { content: ""; position: absolute; inset: -9px 0; }
-  #satellite[aria-pressed="true"] { color: var(--card); background: var(--ink); border-color: var(--ink); }
-  #satellite:focus-visible { outline: 2px solid #e7a844; outline-offset: 3px; }
+  .view-button::after { content: ""; position: absolute; inset: -9px 0; }
+  .view-button[aria-pressed="true"] { color: var(--card); background: var(--ink); border-color: var(--ink); }
+  .view-button:focus-visible { outline: 2px solid #e7a844; outline-offset: 3px; }
   #scanLegend { margin: 5px 0 0; color: var(--soft); font-size: 12px; }
   #scanLegend i { display: inline-block; vertical-align: middle; width: 54px; height: 8px; margin: 0 3px;
     background: linear-gradient(to right, white, black); border: 1px solid #888; }
+  .views { display: flex; gap: 5px; }
+  #radarLegend, #historyStatus, #files { font-size: 12px; margin: 6px 0 0; }
+  #radarLegend i { display: inline-block; width: 60px; height: 8px; border-radius: 2px;
+    background: linear-gradient(to right,#6f83a9 16.6%,#49accf 16.6% 33.3%,#2dbe78 33.3% 50%,#ffd640 50% 66.6%,#fb833e 66.6% 83.3%,#e04055 83.3%); }
+  #timeline { margin-top: 10px; border-top: 1px solid var(--soft); padding-top: 7px; }
+  #transport { display: flex; align-items: center; gap: 7px; }
+  #transport input { min-width: 60px; flex: 1; accent-color: #789ac2; cursor: pointer; }
+  #transport button { font: inherit; color: var(--ink); border: 1px solid var(--soft);
+    border-radius: 5px; background: transparent; padding: 5px 8px; cursor: pointer; }
+  #files a { color: inherit; margin-right: 8px; }
+  #files summary { cursor: pointer; }
   #now { margin: 2px 0 0; color: var(--soft); }
   #summary { margin: 5px 0 0; font-size: 14px; }
   #summary b { font-weight: 700; }
@@ -54,10 +65,18 @@
 <body>
 <div id="stage"><canvas id="map"></canvas><div id="labels"></div><div id="tip"></div></div>
 <header class="card">
-  <div class="heading"><h1>San Francisco</h1><button type="button" id="satellite" aria-controls="map" aria-pressed="false" hidden>Satellite</button></div>
+  <div class="heading"><h1>San Francisco</h1><span class="views"><button class="view-button" type="button" id="satellite" aria-controls="map" aria-pressed="false" hidden>Satellite</button><button class="view-button" type="button" id="radar" aria-controls="map" aria-pressed="false" hidden>Radar</button></span></div>
   <p id="now">&nbsp;</p>
   <p id="summary">Reading the satellite…</p>
   <p id="scanLegend" hidden>Colder −60 °C <i aria-hidden="true"></i> +25 °C warmer</p>
+  <p id="radarLegend" hidden>Weak <i aria-hidden="true"></i> strong · rain starts at 13 dBZ</p>
+  <section id="timeline" aria-label="24-hour weather history" hidden>
+    <div id="transport"><button type="button" id="play" disabled>Play</button>
+      <input id="scrub" type="range" aria-label="Observation time" min="0" max="0" value="0" disabled>
+      <button type="button" id="goLive">Live</button></div>
+    <p id="historyStatus" role="status"></p>
+    <details id="files" hidden><summary>Source files</summary><div id="fileLinks"></div></details>
+  </section>
 </header>
 <p id="credits" class="card">Map drawn from © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors and
   <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Mapzen terrain tiles</a>. Fog and sun from NOAA GOES-18 imagery
@@ -65,7 +84,7 @@
   Fog is detected from above, so fog under higher cloud is not shown.</p>
 <footer>
   <span id="src" class="card">&nbsp;</span>
-  <span id="scenes" class="card"><button id="creditsBtn">Credits</button></span>
+  <span id="scenes" class="card"><button id="historyBtn" aria-expanded="false" aria-controls="timeline">24 h loop</button><button id="creditsBtn">Credits</button></span>
 </footer>
 <script>window.SFVER='20261128210236';</script>
 <script src="map-data.js?v=20261128210236"></script>
@@ -73,10 +92,10 @@
 <script src="luts.js?v=20261128210236"></script>
 <script src="replay.js?v=20261128210236"></script>
 <script src="replay-rain.js?v=20261128210236"></script>
-<script src="weather.js?v=bef010641968"></script>
+<script src="weather.js?v=6e148d93cc5f"></script>
 <script src="transit.js?v=20261128210236"></script>
 <script src="routes.js?v=20261128210236"></script>
-<script src="render.js?v=f4fcf5b44247"></script>
-<script src="app.js?v=364a6548e7a6"></script>
+<script src="render.js?v=4777ad13d9fd"></script>
+<script src="app.js?v=bd432c77f078"></script>
 </body>
 </html>
