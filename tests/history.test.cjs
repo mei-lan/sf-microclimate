@@ -13,8 +13,9 @@ const deferred = () => {
 const stamp = minute => new Date(Date.UTC(2026, 10, 29, 20, minute)).toISOString();
 const ref = minute => ({slot:stamp(minute), sat:stamp(minute), ms:Date.parse(stamp(minute)), goes:[]});
 
-function fixture() {
+function fixture(initMap = async () => {}) {
   const recent = deferred(), reads = new Map(), controls = new Map(), events = {};
+  let announceNewest;
   function control(id) {
     if (!controls.has(id)) controls.set(id, {
       style:{}, value:'1', setAttribute(name, value) { this[name] = value; },
@@ -25,7 +26,7 @@ function fixture() {
   const live = {live:true, tSat:new Date(stamp(10)), time:new Date(stamp(10)), goes:[]};
   const window = {
     SFVisitor:() => ({}), addEventListener:(type, fn) => { events[type] = fn; },
-    SFRENDER:{init:async () => {}, attach() {}, setRoutes() {}, home() {}, setWeather() {}, conditionAt:() => 'clear'},
+    SFRENDER:{init:initMap, attach() {}, setRoutes() {}, home() {}, setWeather() {}, conditionAt:() => 'clear'},
     SFWX:{
       fetchLive:async () => live, sun:() => ({elev:0}), scanMotion:() => ({}),
       archiveFrame(entry) {
@@ -37,13 +38,14 @@ function fixture() {
   };
   vm.runInNewContext(app, {window, document:{
     getElementById:control, createElement:() => control('element'), addEventListener() {},
-  }, SFRECENT:{list:() => recent.promise, maxAge:() => Infinity},
+  }, SFRECENT:{list:(_after, _live, callback) => { announceNewest = callback; return recent.promise; }, maxAge:() => Infinity},
   URLSearchParams, location:{search:''}, fetch:async url => ({
     ok:true, json:async () => url.includes('coast') ? {version:2, frames:[ref(0),ref(1)]} : {},
   }), requestAnimationFrame() {}, setInterval() {}, clearTimeout() {}, setTimeout() {}});
   function key(key) { events.keydown({key, target:control('map'), preventDefault() {}}); }
   return {window, control, recent, reads, key,
     finish:minute => reads.get(stamp(minute)).resolve(),
+    announce:() => announceNewest([ref(8), ref(9)]),
     populate:() => recent.resolve([ref(6),ref(7),ref(8),ref(9)]),
   };
 }
@@ -84,4 +86,38 @@ test('returning to live cancels a pending step before the recent catalog arrives
   await settle();
   assert.equal(f.control('scrub')['aria-valuetext'], 'Live');
   assert.ok(f.window.SFSTATE.live);
+});
+
+test('the two newest observations are decoded before either arrow press or the full catalog', async () => {
+  const f = fixture();
+  await settle();
+  assert.ok(f.window.SFSTATE.live);
+  f.announce();
+  await settle();
+  const first = f.reads.get(stamp(9)), second = f.reads.get(stamp(8));
+  assert.ok(first && second);
+  first.resolve();
+  second.resolve();
+  await settle();
+  assert.ok(f.window.SFSTATE.live);
+  f.key('ArrowLeft');
+  await settle();
+  assert.equal(f.window.SFSTATE.tSat.toISOString(), stamp(9));
+  f.key('ArrowLeft');
+  await settle();
+  assert.equal(f.window.SFSTATE.tSat.toISOString(), stamp(8));
+  f.populate();
+  await settle();
+  assert.equal(f.window.SFSTATE.tSat.toISOString(), stamp(8));
+  assert.equal(Number(f.control('scrub').max) - Number(f.control('scrub').value), 2);
+  assert.equal(f.reads.get(stamp(9)), first);
+  assert.equal(f.reads.get(stamp(8)), second);
+});
+
+test('a failed overview releases the loader and shows the map retry message', async () => {
+  const f = fixture(async () => { throw Error('missing overview tile'); });
+  await settle();
+  assert.equal(f.control('startup').hidden, true);
+  assert.match(f.control('summary').textContent, /Refresh to try again/);
+  assert.equal(f.window.SFSTATE, undefined);
 });

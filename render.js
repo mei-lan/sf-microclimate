@@ -47,11 +47,19 @@
     });
   }
   const waiters = new Map();
+  function tileFailed(key) {
+    tiles.delete(key);
+    const pending = waiters.get(key);
+    if (pending) {
+      waiters.delete(key);
+      pending.reject(Error('Could not load map tile ' + key));
+    }
+  }
   window.SFTILE = (key, baseURI, metaURI) => {
     Promise.all([decode(baseURI), decode(metaURI)]).then(([b, m]) => {
       tiles.set(key, { base: b.d, meta: m.d, w: b.w, h: b.h, used: frameNo });
-      const w = waiters.get(key); if (w) { waiters.delete(key); w(); }
-    });
+      const w = waiters.get(key); if (w) { waiters.delete(key); w.resolve(); }
+    }).catch(() => tileFailed(key));
   };
   function want(S, tx, ty) {
     const key = S + '/' + tx + '_' + ty;
@@ -62,7 +70,7 @@
     const s = document.createElement('script');
     s.src = tileBase + S + '/' + tx + '_' + ty + '.js' + (window.SFVER ? '?v=' + window.SFVER : '');
     s.onload = () => s.remove();
-    s.onerror = () => { tiles.delete(key); s.remove(); };
+    s.onerror = () => { tileFailed(key); s.remove(); };
     document.head.appendChild(s);
     return null;
   }
@@ -79,7 +87,7 @@
     const jobs = [];
     for (const name of LV[1].tiles) {
       const [tx, ty] = name.split('_').map(Number);
-      jobs.push(new Promise(res => { waiters.set('1/' + name, res); want(1, tx, ty); }));
+      jobs.push(new Promise((resolve, reject) => { waiters.set('1/' + name, {resolve, reject}); want(1, tx, ty); }));
     }
     await Promise.all(jobs);
     const base = new Uint8ClampedArray(W1 * H1 * 4), meta = new Uint8ClampedArray(W1 * H1 * 4);

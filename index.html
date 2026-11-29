@@ -151,9 +151,33 @@
     #visitorCard { bottom: 98px; width: calc(100vw - 20px); max-height: min(44vh,350px); }
     header .view-button { padding: 5px 6px; }
   }
+  #startup:not([hidden]) { position: fixed; inset: 0; z-index: 5; display: grid; place-items: center;
+    pointer-events: none; background: radial-gradient(ellipse at 50% 46%, #30475c, #182739 72%);
+    color: #fff2cf; }
+  .receiver { width: min(540px, calc(100vw - 40px), calc(147vh - 130px)); background: #1c2b40;
+    border: 3px solid #172534; box-shadow: 0 0 0 2px #658087, 5px 7px #132131; }
+  .receiver-head { display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    background: #426c77; border-bottom: 2px solid #121f2d; box-shadow: inset 0 2px #6d959a;
+    padding: 9px 12px; }
+  .receiver-head img { width: min(48%,192px); height: auto; image-rendering: pixelated; }
+  .receiver-head span { display: flex; align-items: center; gap: 7px; font: 12px ui-monospace,monospace; }
+  .receiver-head span::before { content: ""; width: 6px; height: 6px; background: #ffd289; box-shadow: 1px 1px #263b47; }
+  #loadingArt { width: 100%; height: auto; display: block; image-rendering: pixelated; background: #213248; }
+  #loadingSource { display: grid; gap: 3px; align-content: center; padding: 10px 14px; min-height: 3.2em;
+    background: #fff1cf; border-top: 3px solid #426c77; color: #263e4a; }
+  #loadingSource strong { font-size: 14px; }
+  #loadingSource small { font-size: 11px; line-height: 1.4; }
 </style>
 </head>
 <body>
+<div id="startup" role="status" aria-label="Loading San Francisco observations">
+  <div class="receiver" aria-hidden="true">
+    <div class="receiver-head"><img src="panel-title.png" alt="San Francisco"><span>Loading…</span></div>
+    <canvas id="loadingArt" width="270" height="136"></canvas>
+    <div id="loadingSource"><strong>Satellite imagery</strong><small>NOAA GOES-18</small></div>
+  </div>
+</div>
+<script async src="loading.js?v=4e51987b978c"></script>
 <div id="stage"><canvas id="map"></canvas><div id="labels"></div><div id="tip"></div></div>
 <canvas id="streetGuide" aria-hidden="true" hidden></canvas>
 <span id="visitorShadow" hidden></span>
@@ -198,15 +222,15 @@
 <script src="luts.js?v=239ae9556677"></script>
 <script src="replay.js?v=17d79d58fadd"></script>
 <script src="replay-rain.js?v=239ae9556677"></script>
-<script src="recent-scans.js?v=a8d9c7f1f264"></script>
+<script src="recent-scans.js?v=b388869eae7b"></script>
 <script src="weather.js?v=dcafe8479003"></script>
 <script src="transit.js?v=239ae9556677"></script>
 <script src="routes.js?v=239ae9556677"></script>
 <script src="currents.js?v=210f1dd52e79"></script>
 <script src="swell.js?v=c3652e85fc1e"></script>
-<script src="render.js?v=bab909fa7d92"></script>
+<script src="render.js?v=af7b1ee539ed"></script>
 <script src="streets.js?v=fb31b1e85925"></script>
 <script src="visitor.js?v=ba4aea9eb89d"></script>
-<script src="app.js?v=4da9c1c29a5d"></script>
+<script src="app.js?v=f0a34070b4a9"></script>
 </body>
 </html>

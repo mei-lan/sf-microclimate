@@ -94,7 +94,7 @@ window.SFRECENT = (() => {
     }
     return temperatures;
   }
-  async function list(after,live) {
+  async function list(after,live,onNewest) {
     const end=+live.tSat, start=Math.max(after,end-HOUR);
     if (!Number.isFinite(end) || end-start<25000) return [];
     const hours=[];
@@ -111,17 +111,25 @@ window.SFRECENT = (() => {
       if (!byMinute.has(minute)) byMinute.set(minute,[]);
       byMinute.get(minute).push(ref);
     }
-    const minutes=[...byMinute.values()], result=[];
-    // Bound simultaneous file-header requests, including on a cold visit.
-    for (let i=0;i<minutes.length;i+=6) await Promise.all(minutes.slice(i,i+6).map(async candidates=>{
-      for (const ref of candidates) {
-        if (!await verified(ref)) continue;
-        const echo=radar.find(r=>r.ms<=ref.ms && ref.ms-r.ms<=6*MIN);
-        if (echo) { ref.radar=new Date(echo.ms).toISOString(); ref.mrms=echo.key; }
-        ref.station=stations.find(s=>Date.parse(s.time)<=ref.ms && ref.ms-Date.parse(s.time)<=2*HOUR) || null;
-        result.push(ref); break;
+    const minutes = [...byMinute.keys()].sort((a,b) => b-a);
+    const result = [];
+    let announced = false;
+    // Verify the newest block first so the first two arrow presses needn't wait for the hour.
+    for (let i=0; i<minutes.length; i+=6) {
+      await Promise.all(minutes.slice(i,i+6).map(async minute => {
+        for (const ref of byMinute.get(minute)) {
+          if (!await verified(ref)) continue;
+          const echo=radar.find(r=>r.ms<=ref.ms && ref.ms-r.ms<=6*MIN);
+          if (echo) { ref.radar=new Date(echo.ms).toISOString(); ref.mrms=echo.key; }
+          ref.station=stations.find(s=>Date.parse(s.time)<=ref.ms && ref.ms-Date.parse(s.time)<=2*HOUR) || null;
+          result.push(ref); break;
+        }
+      }));
+      if (!announced && result.length >= 2) {
+        onNewest?.([...result].sort((a,b) => a.ms-b.ms));
+        announced = true;
       }
-    }));
+    }
     return result.sort((a,b)=>a.ms-b.ms);
   }
   async function readBands(ref) {

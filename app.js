@@ -134,6 +134,7 @@
     if ((w.live || w.replay) && w.goes) updateFiles(w);
     elev = WX.sun(realClock(), 37.77, -122.44).elev;
     label(w);
+    $('startup').hidden = true;
   }
 
   let refreshing = false;
@@ -145,21 +146,24 @@
         : scene === 'rainreplay' ? rainReplay()
         : scene === 'night' ? WX.demo('clear', clock())
         : scene ? WX.demo(scene, clock()) : await WX.fetchLive();
+      if (!await rendererReady) return;
       if (w.live && w.tSat) {
         if (liveFrame?.motion && +liveFrame.tSat === +w.tSat) w.motion = liveFrame.motion;
         else {
           const age = w.tSat - liveFrame?.tSat;
-          const prev = age >= 25000 && age <= 480000 ? liveFrame : await previousArchivedScan(w).catch(() => null);
+          const prev = age >= 25000 && age <= 480000 ? liveFrame : null;
           if (prev) w.motion = WX.scanMotion(prev,w);
         }
       }
       liveFrame = w;
+      if (!historyOpen) showFrame(w);
       if (w.live && !historyOpen) {
         updateTimeline();
         refreshRecent();
       }
-      if (!historyOpen) showFrame(w);
     } catch (e) {
+      if (!await rendererReady) return;
+      $('startup').hidden = true;
       if (!historyOpen) $('summary').textContent = 'Live data did not load (' + e.message + '). Retrying in a minute.';
       setTimeout(refresh, 60000);
     } finally { refreshing = false; }
@@ -398,13 +402,18 @@
     return decoded.get(entry.sat);
   }
 
-  async function previousArchivedScan(w) {
-    for (let i = frames.length-1; i >= 0; i--) {
-      const ref = frames[i], age = +w.tSat - Date.parse(ref.sat || ref.slot);
-      if (age > 480000) break;
-      if (age >= 25000) return decodeScan(await observation(ref));
+  // Warm the same decoded frames used by the scrubber. A keypress can join an in-flight read.
+  function preloadPrevious(live) {
+    if (historyOpen || !live?.tSat) return;
+    for (const ref of frames.slice(-2).reverse()) {
+      observation(ref).then(decodeScan).then(previous => {
+        if (ref !== frames.at(-1) || historyOpen || !liveFrame || +live.tSat !== +liveFrame.tSat || liveFrame.motion) return;
+        const age = liveFrame.tSat - previous.tSat;
+        if (age < 25000 || age > 480000) return;
+        liveFrame.motion = WX.scanMotion(previous, liveFrame);
+        if (current === liveFrame && liveFrame.motion) R.setWeather(liveFrame);
+      }).catch(() => {}); // A failed preload can be retried by selecting the frame.
     }
-    return null;
   }
 
   function resetPlaybackClock() {
@@ -452,8 +461,8 @@
       $('historyStatus').textContent = stamp + ' · ' + (isRapid(ref) ? '1 min scan' : '5 min scan')
         + (stale ? ' · archive ends ' + scanTime.format(newest) : '');
       // The preceding scan supplies animation only. Draw the selection as soon as it is ready.
-      const predecessor = frames[index - 1];
-      if (predecessor && !w.motion) {
+      const predecessor = frames[frameIndex - 1];
+      if (predecessor && ref.ms - predecessor.ms <= 480000 && !w.motion) {
         observation(predecessor).then(decodeScan).then(previous => {
           if (generation !== ticket || current !== w) return;
           w.motion = WX.scanMotion(previous, w);
@@ -488,9 +497,11 @@
   }
 
   let published = [], recent = [], recentJob = null, lastRecent = '';
+  let newestVerifiedFor = 0;
   const isRapid = f => !!f.path || (f.direct && f.sector !== 'conus');
-  function updateTimeline() {
-    if (historyOpen) return;
+  function updateTimeline(extendHistory = false) {
+    if (historyOpen && (!extendHistory || playing)) return;
+    const selected = historyOpen ? frames[frameIndex] : null;
     const end = published.at(-1)?.ms || 0;
     // The archive can catch up to (or pass) the live scan. Reserve the
     // live slider position for its scan, so Left always goes back in time.
@@ -498,6 +509,7 @@
     const merged = published.concat(recent.filter(f=>f.ms>end))
       .filter(f=>Date.parse(f.sat || f.slot)<cutoff);
     if (!merged.length) {
+      if (selected) return;
       frames = [];
       if (published.length) $('historyStatus').textContent = 'No earlier observations available';
       $('scrub').max = $('scrub').value = 0;
@@ -506,7 +518,17 @@
       return;
     }
     const endMinute = Math.floor(merged.at(-1).ms/60000);
-    frames = merged.filter(f=>Math.floor(f.ms/60000)>=endMinute-1440);
+    const nextFrames = merged.filter(f=>Math.floor(f.ms/60000)>=endMinute-1440);
+    if (selected) {
+      const index = nextFrames.findIndex(f => f.ms === selected.ms);
+      if (index < 0) return;
+      frames = nextFrames;
+      frameIndex = index;
+      $('scrub').max = frames.length;
+      $('scrub').value = index;
+      return;
+    }
+    frames = nextFrames;
     const rapid=frames.some(isRapid), regional=frames.some(f=>!isRapid(f));
     timelineLabel = 'Last 24 h · '+(rapid && regional?'1–5':rapid?'1':'5')+' min scans';
     const lag = liveFrame?.tSat - frames.at(-1).ms;
@@ -519,29 +541,33 @@
   }
   function refreshRecent() {
     if (recentJob) return recentJob;
-    if (historyOpen || !liveFrame?.tSat || !published.length) return;
-    const after=published.at(-1).ms, live=liveFrame, key=after+'/'+Number(live.tSat);
-    if (lastRecent===key) { updateTimeline(); return; }
-    recentJob=SFRECENT.list(after,live).then(refs=>{
-      recent=refs; lastRecent=key; updateTimeline();
-      if (!historyOpen && live===liveFrame && !live.motion && refs.length) {
-        previousArchivedScan(live).then(prev=>{
-          if (prev && live===liveFrame && !historyOpen && !live.motion) {
-            live.motion=WX.scanMotion(prev,live);
-            showFrame(live);
-          }
-        }).catch(()=>{});
+    if (historyOpen || !liveFrame?.tSat) return;
+    const after = published.at(-1)?.ms || 0, live = liveFrame, key = after + '/' + Number(live.tSat);
+    if (lastRecent === key) { updateTimeline(); preloadPrevious(live); return; }
+    function useRecent(refs, complete) {
+      if (+live.tSat !== +liveFrame.tSat) return;
+      // Keep older known scans while the rest of this hour is being verified.
+      newestVerifiedFor = +live.tSat;
+      recent = complete ? refs : recent.filter(f => f.ms < refs[0].ms).concat(refs);
+      updateTimeline(true);
+      preloadPrevious(live);
+      if (stepsBeforeLive && refs.length >= stepsBeforeLive && frames.length >= stepsBeforeLive) {
+        selectFrame(frames.length - stepsBeforeLive);
       }
-    }).catch(()=>updateTimeline()).finally(()=>{
-      recentJob=null;
-      if (!historyOpen && liveFrame?.tSat && +liveFrame.tSat!==+live.tSat) refreshRecent();
+    }
+    recentJob = SFRECENT.list(after, live, refs => useRecent(refs, false)).then(refs => {
+      lastRecent = key;
+      useRecent(refs, true);
+    }).catch(() => { updateTimeline(); preloadPrevious(live); }).finally(() => {
+      recentJob = null;
+      if (!historyOpen && +liveFrame.tSat !== +live.tSat) refreshRecent();
     });
     return recentJob;
   }
   async function stepFromLive(steps) {
     const ticket = ++generation;
     stepsBeforeLive = steps;
-    if (liveFrame?.tSat - frames.at(-1)?.ms > 75000) {
+    if (newestVerifiedFor !== +liveFrame?.tSat && liveFrame?.tSat - frames.at(-1)?.ms > 75000) {
       $('scrub').value = Math.max(0, frames.length - steps);
       const pending = steps === 1 ? '1 observation back' : steps + ' observations back';
       $('scrub').setAttribute('aria-valuetext', pending);
@@ -555,11 +581,10 @@
 
   let loadingArchive = false;
   async function loadTimeline() {
-    if (scene || historyOpen || loadingArchive) return;
+    if (scene || loadingArchive || (historyOpen && published.length)) return;
     loadingArchive = true;
     try {
       const [regional, rapid] = await Promise.allSettled([readJSON('coast-5min.json'), readJSON('rapid/index.json')]);
-      if (historyOpen) return;
       const coarse = regional.value?.version === 2 ? regional.value.frames : [];
       const fine = rapid.value?.version === 1 ? rapid.value.hours.flatMap(h => h.slots.map(slot => ({
         slot, ms: Date.parse(slot), path: 'rapid/' + h.hour + '.json?v=' + h.version,
@@ -576,16 +601,9 @@
       const merged = [...fine, ...fallback].sort((a,b) => a.ms - b.ms);
       if (!merged.length) throw new Error('No archived scans');
       published = merged;
-      updateTimeline();
+      updateTimeline(true);
+      if (liveFrame?.tSat - frames.at(-1)?.ms <= 75000) preloadPrevious(liveFrame);
       refreshRecent();
-      const w = liveFrame;
-      if (w?.tSat && !w.motion) {
-        const prev = await previousArchivedScan(w).catch(() => null);
-        if (prev && w === liveFrame && !w.motion) {
-          w.motion = WX.scanMotion(prev,w);
-          if (!historyOpen) showFrame(w);
-        }
-      }
     } catch (error) {
       if (!frames.length) $('historyStatus').textContent = 'History unavailable · retrying';
     } finally {
@@ -621,7 +639,7 @@
   $('creditsBtn').addEventListener('click', () => $('credits').classList.toggle('open'));
 
 
-  R.init().then(async () => {
+  const rendererReady = R.init().then(() => {
     R.attach(canvas);
     R.setRoutes(window.SFROUTES);
     R.home();
@@ -635,13 +653,22 @@
     setInterval(() => { if (!document.hidden) loadTimeline(); }, 5 * 60000);
     if (T) T.start();
     requestAnimationFrame(loop);
-    await refresh();
     setInterval(() => { if (!scene && !document.hidden) refresh(); }, 60000);
     setInterval(refreshRadar, 60 * 1000);
     setInterval(() => { if (current) label(current); }, 5 * 1000);
     document.addEventListener('visibilitychange', () => {
       if (document.hidden && playing) stopPlayback();
-      if (!document.hidden && !scene && liveFrame && Date.now() - liveFrame.time > 60000) refresh();
+      if (!document.hidden && !scene && liveFrame) {
+        if (Date.now() - liveFrame.time > 60000) refresh();
+        else preloadPrevious(liveFrame);
+      }
     });
+    return true;
+  }).catch(() => {
+    $('startup').hidden = true;
+    $('summary').textContent = 'The map could not load. Refresh to try again.';
+    return false;
   });
+  // Start the NOAA request alongside the overview tiles.
+  refresh();
 })();

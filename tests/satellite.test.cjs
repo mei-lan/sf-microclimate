@@ -81,3 +81,14 @@ test('imagery is still available when no cloud retrieval matches it',async()=>{
   assert.equal(scan.cloudTop,null);
   assert.equal(scan.bands.length,3);
 });
+
+test('recent history announces the newest verified scans before the rest of the hour', async () => {
+  const entries = Array.from({length:12}, (_,i) => ['M1', String(30+i)+'258']);
+  const reader = catalogFixture(entries);
+  const early = [];
+  const all = await reader.list(Date.parse('2026-11-29T07:30:00Z'),
+    {tSat:new Date(now),sector:'mesoscale-1'}, refs => early.push(...refs));
+  assert.equal(early.length, 6);
+  assert.equal(all.length, 12);
+  assert.deepEqual(early.map(f => f.sat), Array.from(all.slice(-6), f => f.sat));
+});
