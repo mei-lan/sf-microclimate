@@ -5,15 +5,15 @@
      GOES-18 channel 7  (3.9 um, 2 km)         -> night-time fog test
      GOES-18 channel 13 (10.3 um, 2 km)        -> cloud-top temperature
        calibrated NOAA scan files, every minute in a covering mesoscale sector or every five minutes regionally
+     NOAA ACTP cloud phase and ACHA cloud-top height -> confirm low liquid cloud
      NOAA MRMS base reflectivity (1 km)        -> rain
        from NOAA's own map server, new every 2 minutes (see "radar" below)
 
    Radar and satellite refresh separately: fetchRadar() is cheap enough to call
    every minute, fetchLive() also checks for a new satellite scan every minute.
 
-   Radar cannot see fog (droplets are too small), so fog here means "low cloud
-   with a warm top", seen from above: bright in daylight, or colder at 3.9 um
-   than at 10.3 um after dark. */
+   The low-cloud layer requires a liquid cloud top, a reliable height at or
+   below the local cutoff, and the day or night spectral signature. */
 (function () {
   'use strict';
   const M = window.SFMAP, LUT = window.SFLUT;
@@ -23,6 +23,7 @@
   const STAMP = 'https://mesonet.agron.iastate.edu/data/gis/images/';
 
   const CFG = {
+    maxFogTop: 1500,      // Local marine low-cloud cut, metres above sea level
     coldTop: 14,          // K below the surface air: cloud top is above the marine layer
     dayRn: [0.22, 0.34],  // sun-normalised reflectance ramp for low cloud
     day39: [9, 15],       // (T3.9 - T10.3) / cos(sun zenith): sunlit water droplets glow at 3.9 um
@@ -146,12 +147,23 @@
       // twilight: neither test is at full strength, so each gets its weight
       fog = day * fDay + night * fNight;
     }
+    const liquid = s.phase === 1 || s.phase === 2;
+    const lowTop = liquid && Number.isFinite(s.height) && s.height >= 0 && s.height <= CFG.maxFogTop;
+    if (!lowTop) {
+      if (s.phase === 0) cloud = 0;
+      else if (s.phase === 4) cloud = Math.max(cloud, 0.25);
+      else if (liquid || s.phase === 3 || Number.isFinite(s.height)) cloud = Math.max(cloud, 0.55);
+      else cloud = Math.max(cloud, 0.7*fog);
+      fog = 0;
+    } else if (fog < 0.45) {
+      cloud = Math.max(cloud, 0.55);
+    }
     const rain = rainOf(s.dbz);
     if (rain > 0) {
       cloud = Math.max(cloud, 0.7);
       fog *= 0.3;
     }
-    return { fog, cloud, rain };
+    return { fog, cloud, rain, lowTop };
   }
 
   // Track the resolved pattern across the SF grid. Positive x is east, positive y south.
@@ -486,22 +498,22 @@
     return y*width+x;
   }
 
-  function nativeFrame(bands, radar, time, tsObs, when, live) {
+  function nativeFrame(bands, radar, time, tsObs, when, live, cloudTop) {
     const sample = band => (lat,lon) => band[cropIndex(lat,lon,270,270)];
-    return weatherFrame(sample(bands[0]), sample(bands[1]), sample(bands[2]), radar, time, tsObs, when, live);
+    return weatherFrame(sample(bands[0]), sample(bands[1]), sample(bands[2]), radar, time, tsObs, when, live, cloudTop);
   }
 
   async function fetchLive() {
     const [scan, radar, tsObs] = await Promise.all([
       window.SFRECENT.latest(), fetchRadar().catch(e => ({error:e.message})), surfaceTemp(),
     ]);
-    const w = nativeFrame(scan.bands, radar, new Date(scan.ref.sat), tsObs, new Date(), true);
+    const w = nativeFrame(scan.bands, radar, new Date(scan.ref.sat), tsObs, new Date(), true, scan.cloudTop);
     w.sector = scan.ref.sector;
     w.goes = scan.ref.goes;
     return w;
   }
 
-  function weatherFrame(visible, temperature7, temperature13, radar, tSat, tsObs, time, live) {
+  function weatherFrame(visible, temperature7, temperature13, radar, tSat, tsObs, time, live, cloudTop) {
     const when = tSat || time;
     const sp = sun(when, (M.N + M.S) / 2, (M.E + M.W) / 2);
     const raw = { R: new Float32Array(WG * WG), T13: new Float32Array(WG * WG),
@@ -522,16 +534,19 @@
     }
     // Surface reference: the airport thermometer, or failing that the warmest pixel.
     const Ts = tsObs || Math.max(warmest, 283);
+    const fogAllowed = new Uint8Array(WG * WG);
     let fog = new Float32Array(WG * WG), cloud = new Float32Array(WG * WG), rain = new Float32Array(WG * WG);
     for (let k = 0; k < WG * WG; k++) {
-      const c = classify({ R: raw.R[k], T13: raw.T13[k], T7: raw.T7[k], dbz: raw.dbz[k], elev: sp.elev, Ts });
+      const c = classify({ R: raw.R[k], T13: raw.T13[k], T7: raw.T7[k], dbz: raw.dbz[k], elev: sp.elev, Ts,
+                           phase: cloudTop?.phase[k], height: cloudTop?.height[k] });
+      fogAllowed[k] = c.lowTop;
       fog[k] = c.fog; cloud[k] = c.cloud; rain[k] = c.rain;
     }
     const infrared = sourceImage(M, (lat, lon) => {
       const grey = 255 * (25 - (temperature13(lat, lon) - 273.15)) / 85;
       return [grey, grey, grey, 255];
     });
-    return { WG, fog: blur(fog), cloud: blur(cloud), rain: blur(rain), raw, Ts, infrared, radarImage: radar.image,
+    return { WG, fog: blur(fog).map((v,k)=>fogAllowed[k] ? v : 0), fogAllowed, cloudTop, cloud: blur(cloud), rain: blur(rain), raw, Ts, infrared, radarImage: radar.image,
              tSat, tRadar: radar.tRadar, radarSource: radar.source, radarError: radar.error || null,
              time, live };
   }
@@ -545,9 +560,26 @@
     }
     const time = new Date(entry.sat), when = new Date(entry.slot);
     const tsObs = entry.station ? entry.station.c + 273.15 : null;
+    // Existing published hours contain only imagery. Recover their exact NOAA
+    // products on demand until the rolling archive has been refreshed.
+    let cloudTop;
+    if (entry.cloudTop) {
+      const bytes=Uint8Array.from(atob(entry.cloudTop),c=>c.charCodeAt(0));
+      const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+      const view=new DataView(await new Response(stream).arrayBuffer());
+      if (view.byteLength!==WG*WG*5) throw Error('Incomplete archived cloud properties');
+      const phase=new Uint8Array(WG*WG), height=new Float32Array(WG*WG);
+      for (let i=0; i<phase.length; i++) {
+        phase[i]=view.getUint8(i*5);
+        height[i]=view.getFloat32(i*5+1,true);
+      }
+      cloudTop={phase,height,keys:entry.cloudKeys};
+    } else {
+      cloudTop=await window.SFRECENT.readCloudTop(entry).catch(()=>null);
+    }
     let w;
     if (entry.direct) {
-      w = nativeFrame(await window.SFRECENT.readBands(entry), radar, time, tsObs, when, false);
+      w = nativeFrame(await window.SFRECENT.readBands(entry), radar, time, tsObs, when, false, cloudTop);
     } else {
       const im = await loadImage('data:image/png;base64,' + entry.bands);
       const cv = document.createElement('canvas');
@@ -569,8 +601,9 @@
         const k = index(lat,lon);
         return thermal ? thermal[(band-1)*width*height+k] : kelvin(d[4*k+band]);
       };
-      w = weatherFrame(visible,temperature(1),temperature(2),radar,time,tsObs,when,false);
+      w = weatherFrame(visible,temperature(1),temperature(2),radar,time,tsObs,when,false,cloudTop);
     }
+    w.goes = entry.goes;
     w.archived = true;
     w.sector = entry.sector || 'conus';
     w.station = entry.station;

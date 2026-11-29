@@ -8,7 +8,7 @@ from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from build import GOES, MRMS, UTC, OutsideMap, encode_bands, iso, objects, radar_crop, satellite_band, station_observations
+from build import GOES, MRMS, UTC, OutsideMap, cloud_properties, encode_bands, iso, objects, radar_crop, satellite_band, station_observations
 
 MIN = timedelta(minutes=1)
 HOUR = timedelta(hours=1)
@@ -40,7 +40,7 @@ def scan_minute(job):
                 continue
             channels = [satellite_band(*files[b], b) for b in (2, 7)] + [infrared]
             return minute, True, dict(slot=iso(stamp), sat=iso(stamp), sector=f'mesoscale-{sector}',
-                                      goes=keys, **encode_bands(channels))
+                                      goes=keys, **encode_bands(channels), **cloud_properties(key))
         except OutsideMap:
             continue
         except (ValueError, OSError, KeyError) as exc:

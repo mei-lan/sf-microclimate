@@ -19,7 +19,7 @@
   // the few names shown on the whole-city view; zoomed in, every neighbourhood is named
   const WIDE = [['Pacific Ocean', 37.765, -122.583], ['Ocean Beach', 37.758, -122.510], ['Sunset', 37.753, -122.490], ['Richmond', 37.779, -122.490], ['Downtown', 37.783, -122.397],
     ['Mission', 37.757, -122.418], ['Bayview', 37.730, -122.388]];
-  const WORD = { fog: 'Low cloud or fog', rain: 'Rain', cloudy: 'Cloudy', sun: 'Sun', clear: 'Clear' };
+  const WORD = { fog: 'Low cloud or fog', rain: 'Rain', cloudy: 'Cloudy', thin: 'Thin cloud', sun: 'Sun', clear: 'Clear' };
   const KIND = { bus: 'bus', trolley: 'trolleybus', lrv: 'Muni Metro', streetcar: 'streetcar', cablecar: 'cable car', other: 'ferry or train' };
 
   const params = new URLSearchParams(location.search);
@@ -108,6 +108,7 @@
       if (w.tSat) parts.push('Satellite ' + fmt(w.tSat));
       if (w.tRadar) parts.push('radar ' + fmt(w.tRadar > now ? now : w.tRadar));
     }
+    if ((w.live || w.archived) && !w.cloudTop) parts.push('Fog assessment unavailable');
     if (w.archived) parts.push(w.station ? w.station.id + ' ' + w.station.c + ' °C' : 'Surface temperature estimated');
     const ts = w.live && T && T.status();
     if (ts && ts.ok) parts.push(ts.count + ' buses and trains live');
@@ -129,7 +130,7 @@
     if ((mode === 'satellite' && !w.infrared) || (mode === 'radar' && !w.radarImage)) mode = '';
     R.setWeather(w);
     window.SFSTATE = w;
-    if (w.live && w.goes) updateFiles(w);
+    if ((w.live || w.replay) && w.goes) updateFiles(w);
     elev = WX.sun(realClock(), 37.77, -122.44).elev;
     label(w);
   }
@@ -139,7 +140,7 @@
     if (refreshing) return;
     refreshing = true;
     try {
-      const w = scene === 'replay' ? WX.replay(window.SFREPLAY)
+      const w = scene === 'replay' ? Object.assign(await WX.archiveFrame(window.SFREPLAY), {archived:false, replay:true})
         : scene === 'rainreplay' ? rainReplay()
         : scene === 'night' ? WX.demo('clear', clock())
         : scene ? WX.demo(scene, clock()) : await WX.fetchLive();
@@ -339,6 +340,7 @@
       links.appendChild(link);
     };
     entry.goes.forEach((key, i) => add(['Visible', '3.9 µm', '10.3 µm'][i], 'https://noaa-goes18.s3.amazonaws.com/' + key));
+    entry.cloudTop?.keys?.forEach((key,i)=>add(['Cloud phase','Cloud-top height'][i],'https://noaa-goes18.s3.amazonaws.com/'+key));
     if (entry.mrms) add('Radar', 'https://noaa-mrms-pds.s3.amazonaws.com/' + entry.mrms);
     if (entry.station) links.append(document.createTextNode(entry.station.id + ' · ' + entry.station.c + ' °C · ' + scanTime.format(new Date(entry.station.time))));
     $('files').hidden = false;
@@ -434,7 +436,7 @@
       if (!w.motion && previous) w.motion = WX.scanMotion(previous,w);
       showFrame(w);
       last = 0;
-      updateFiles(entry);
+      updateFiles({...entry,cloudTop:w.cloudTop});
       const newest = new Date(frames[frames.length-1].slot);
       const stale = Date.now() - newest > 90 * 60000;
       $('historyStatus').textContent = 'Last 24 h · ' + (isRapid(ref) ? '1 min scan' : '5 min scan')

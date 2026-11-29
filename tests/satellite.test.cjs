@@ -7,11 +7,15 @@ const reader = fs.readFileSync(require.resolve('../recent-scans.js'), 'utf8');
 const now = Date.parse('2026-11-29T07:45:59Z');
 
 // Exercise catalog selection without depending on the weather at test time.
-function catalogFixture(entries, unavailable = []) {
+function catalogFixture(entries, unavailable = [], products = []) {
   const keys = entries.flatMap(([sector,start,bands = ['02','07','13']]) => {
     const product = sector === 'C' ? 'CMIPC' : 'CMIPM';
     return bands.map(b => 'ABI-L2-'+product+'/2026/333/07/OR_ABI-L2-CMIP'+sector+'-M6C'+b+'_G18_s202633307'+start+'_e.nc');
   });
+  for (const [sector,start,product] of products) {
+    const type=sector==='C' ? 'C' : 'M';
+    keys.push('ABI-L2-'+product+type+'/2026/333/07/OR_ABI-L2-'+product+sector+'-M6_G18_s202633307'+start+'_e.nc');
+  }
   const window = { SFMAP:{W:-123,E:-122,S:37,N:38} };
   class DOMParser {
     parseFromString(body) {
@@ -59,4 +63,21 @@ test('a sector outside the map cannot supply the live image',async()=>{
   const key='ABI-L2-CMIPM/2026/333/07/OR_ABI-L2-CMIPM1-M6C13_G18_s20263330745258_e.nc';
   const reader = catalogFixture([['M1','45258'],['C','41170']],[key]);
   assert.equal((await reader.latest(now)).ref.sector,'conus');
+});
+
+test('cloud products must match the imagery sector and exact scan start',async()=>{
+  const reader=catalogFixture([['M1','43258'],['M1','45258']],[],[
+    ['M1','43258','ACTP'],['M1','43258','ACHA'],
+    ['M1','45258','ACTP'],['M1','45259','ACHA'],['M2','45258','ACHA']
+  ]);
+  const {ref,cloudTop}=await reader.latest(now);
+  assert.equal(ref.sat,'2026-11-29T07:43:25.000Z');
+  assert.ok(cloudTop.keys.every(k=>k.includes('M1-M6_G18_s20263330743258_')));
+});
+
+test('imagery is still available when no cloud retrieval matches it',async()=>{
+  const reader=catalogFixture([['M1','45258']],[],[['M1','45258','ACTP']]);
+  const scan=await reader.latest(now);
+  assert.equal(scan.cloudTop,null);
+  assert.equal(scan.bands.length,3);
 });

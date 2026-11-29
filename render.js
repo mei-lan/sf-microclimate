@@ -105,6 +105,14 @@
     return (a[k] * (1 - fx) + a[k + 1] * fx) * (1 - fy) + (a[k + WG] * (1 - fx) + a[k + WG + 1] * fx) * fy;
   }
 
+  function sampleFog(w,u,v) {
+    if (w.fogAllowed) {
+      const x=clamp(Math.floor(u/NC*WG),0,WG-1), y=clamp(Math.floor(v/NC*WG),0,WG-1);
+      if (!w.fogAllowed[y*WG+x]) return 0;
+    }
+    return sampleGrid(w.fog,u,v);
+  }
+
   // ---- camera -------------------------------------------------------------------------
   const cam = { x: W1 / 2, y: H1 / 2 + 6, z: 2 };       // centre in level-1 pixels, device px per level-1 px
   let canvas, ctx, vw = 800, vh = 600, dpr = 1;
@@ -214,6 +222,9 @@
   const deck1 = () => 8 + Math.round(2 * smooth(0.15, 0.7, coverage));     // fog top, level-1 pixels
   function setWeather(w) {
     w = Object.assign({}, w, { fog: soften(despeckle(w.fog, 10)), cloud: despeckle(w.cloud, 12, 0.5, 0.3) });
+    if (w.fogAllowed) {
+      for (let k=0; k<w.fog.length; k++) if (!w.fogAllowed[k]) w.fog[k]=0;
+    }
     const previous = wx;
     wx = w;
     fogSites = faceSites(w.fog,w.fog,0.37);
@@ -231,7 +242,7 @@
       const u = (i + 0.5) / 2, v = (j + 0.5) / 2, k = j * SG + i;
       const c = sampleGrid(w.cloud, u, v), r = sampleGrid(w.rain, u, v);
       shadeG[k] = 255 * Math.max(smooth(0.5, 0.75, c), smooth(0.04, 0.3, r));
-      fogShadeG[k] = 150 * smooth(0.3, 0.6, sampleGrid(w.fog, u, v));
+      fogShadeG[k] = 150 * smooth(0.3, 0.6, sampleFog(w, u, v));
       wetG[k] = 255 * smooth(0.08, 0.36, r);
     }
     for (let j = 0; j < SG; j++) for (let i = 0; i < SG; i++) {
@@ -397,7 +408,7 @@
         for (let ci = (rx0 / step) | 0; ci * step < rx1; ci++) {
           const X = ax0 + ci * step, a = (X + 0.5 - OXs) / halfTW;
           if (!fogNear[clamp((bb - a) | 0, 0, SG - 1) * SG + clamp((a + bb) | 0, 0, SG - 1)]) { fRow[ci] = 0; continue; }
-          fRow[ci] = sampleGrid(wx.fog, (a + bb) / 2, (bb - a) / 2);
+          fRow[ci] = sampleFog(wx, (a + bb) / 2, (bb - a) / 2);
           lRow[ci] = fRow[ci] < 0.3 ? 0 : puffAt((X - OXs) / S - ox, gl / S + oy);
         }
       }
@@ -472,7 +483,7 @@
           if (raw < 0 || !(raw & 0x4000) || (raw & 0x2000)) continue;
           const T = raw & 0xfff, sy = by - T;
           const u = ((X - OXs) / halfTW + gl / halfTH) / 2, v = (gl / halfTH - (X - OXs) / halfTW) / 2;
-          if (sampleGrid(wx.fog,u,v) >= 0.8 && paintFace(bx,sy,kind)) {
+          if (sampleFog(wx,u,v) >= 0.8 && paintFace(bx,sy,kind)) {
             marked.add(fogSites.labels[Math.floor(v*WG/NC)*WG+Math.floor(u*WG/NC)]);
           }
         }
@@ -876,7 +887,7 @@
       if (routeState.only && vh.route !== routeState.only) continue;
       const [u, v] = llToUV(vh.lat, vh.lon);
       if (u < 0 || v < 0 || u >= NC || v >= NC) continue;
-      if (sampleGrid(wx.fog, u, v) > 0.5) continue;          // under the fog blanket
+      if (sampleFog(wx, u, v) > 0.5) continue;          // under the fog blanket
       const X = Math.round(OXs + (u - v) * 4 * S), gl = Math.round((u + v) * 2 * S);
       const bx = X - ax0, by = gl + TOPs - ay0;
       if (bx < -8 || by < 0 || bx >= bw + 8 || by >= bh + ext) continue;
@@ -984,19 +995,18 @@
   }
   function localConditions(lat,lon,elev) {
     if (!wx) return 'Waiting for observations';
-    const [u,v]=llToUV(lat,lon), cloud=sampleGrid(wx.cloud,u,v);
     const kind=conditionAt(lat,lon,elev);
-    const labels={rain:'Rain',fog:'Low cloud or fog',cloudy:'Cloudy',sun:'Sunny',clear:'Clear night'};
-    if ((kind==='sun' || kind==='clear') && cloud>=0.12) return 'Thin high cloud';
+    const labels={rain:'Rain',fog:'Low cloud or fog',cloudy:'Cloudy',thin:'Thin cloud',sun:'Sunny',clear:'Clear night'};
     return labels[kind];
   }
   function conditionAt(lat, lon, elev) {
     if (!wx) return null;
     const [u, v] = llToUV(lat, lon);
-    const f = sampleGrid(wx.fog, u, v), c = sampleGrid(wx.cloud, u, v), r = sampleGrid(wx.rain, u, v);
+    const f = sampleFog(wx, u, v), c = sampleGrid(wx.cloud, u, v), r = sampleGrid(wx.rain, u, v);
     if (r > 0.12) return 'rain';
     if (f > 0.45) return 'fog';
     if (c >= 0.5) return 'cloudy';
+    if (c >= 0.12) return 'thin';
     return elev > -1 ? 'sun' : 'clear';
   }
 

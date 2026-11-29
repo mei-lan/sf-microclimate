@@ -186,7 +186,7 @@
 <p id="credits" class="card">Map drawn from © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors and
   <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Mapzen terrain tiles</a>. Fog and sun from NOAA GOES-18 scan files; rain from NOAA MRMS radar. Transit positions and Muni route lines from 511 SF Bay via Catenary Maps.
   Stop locations and routes from agency GTFS feeds via <a href="https://mobilitydatabase.org/">Mobility Database</a> and 511 via Catenary.
-  Recent satellite files are read with <a href="https://github.com/usnistgov/h5wasm">NIST h5wasm</a>. Nearby addresses from <a href="https://data.sfgov.org/d/3mea-di5p">DataSF</a>. Address search also uses the <a href="https://geocoding.geo.census.gov/geocoder/Geocoding_Services_API.html">US Census Geocoder</a>. Street drop points use <a href="https://www.openstreetmap.org/copyright">OpenStreetMap data (ODbL)</a> and <a href="https://panoramax.fr/en">Panoramax</a> camera positions. Google Street View shows nearby available imagery. Water glints are decorative. The satellite sees cloud tops. The map draws low clouds at an assumed height over the terrain.</p>
+  Recent satellite files are read with <a href="https://github.com/usnistgov/h5wasm">NIST h5wasm</a>. Nearby addresses from <a href="https://data.sfgov.org/d/3mea-di5p">DataSF</a>. Address search also uses the <a href="https://geocoding.geo.census.gov/geocoder/Geocoding_Services_API.html">US Census Geocoder</a>. Street drop points use <a href="https://www.openstreetmap.org/copyright">OpenStreetMap data (ODbL)</a> and <a href="https://panoramax.fr/en">Panoramax</a> camera positions. Google Street View shows nearby available imagery. Water glints are decorative. The fog layer requires a liquid cloud top at or below 1,500 m above sea level and a matching infrared or daylight signal. The map draws low clouds at an assumed height over the terrain.</p>
 <div id="zoom" class="card" role="group" aria-label="Map zoom"><button id="zoomOut" aria-label="Zoom out">−</button><button id="zoomIn" aria-label="Zoom in">+</button></div>
 <footer>
   <span id="src" class="card">&nbsp;</span>
@@ -196,15 +196,15 @@
 <script src="map-data.js?v=239ae9556677"></script>
 <script src="tiles/manifest.js?v=239ae9556677"></script>
 <script src="luts.js?v=239ae9556677"></script>
-<script src="replay.js?v=239ae9556677"></script>
+<script src="replay.js?v=17d79d58fadd"></script>
 <script src="replay-rain.js?v=239ae9556677"></script>
-<script src="recent-scans.js?v=224c7e851097"></script>
-<script src="weather.js?v=790e32738488"></script>
+<script src="recent-scans.js?v=a8d9c7f1f264"></script>
+<script src="weather.js?v=dcafe8479003"></script>
 <script src="transit.js?v=239ae9556677"></script>
 <script src="routes.js?v=239ae9556677"></script>
-<script src="render.js?v=623cceaca44a"></script>
+<script src="render.js?v=eec22247dc6c"></script>
 <script src="streets.js?v=fb31b1e85925"></script>
 <script src="visitor.js?v=ba4aea9eb89d"></script>
-<script src="app.js?v=ae72b1d0a09e"></script>
+<script src="app.js?v=dfdbe1f75f57"></script>
 </body>
 </html>

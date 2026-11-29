@@ -88,14 +88,15 @@ class OutsideMap(ValueError):
     """This scan does not cover the entire map."""
 
 
-def satellite_band(key, size, channel):
+def satellite_band(key, size, channel, field="CMI"):
     # Native GOES fixed-grid coordinates at the centers of the SF display pixels.
     fobj = RemoteFile(GOES + key, size)
     with h5py.File(fobj, 'r') as f:
         p = f['goes_imager_projection'].attrs
         a, b, height, origin = (p[k].item() for k in ('semi_major_axis','semi_minor_axis',
                                      'perspective_point_height','longitude_of_projection_origin'))
-        frac = (np.arange(270) + 0.5) / 270
+        width = 270 if field == "CMI" else 54
+        frac = (np.arange(width) + 0.5) / width
         lat = np.radians(N - frac[:, None] * (N - S))
         delta = np.radians(W + frac[None, :] * (E - W) - origin)
         phi = np.arctan((b/a)**2 * np.tan(lat))
@@ -106,13 +107,45 @@ def satellite_band(key, size, channel):
         angles = (np.arcsin(-sy / np.sqrt(sx*sx + sy*sy + sz*sz)), np.arctan(sz/sx))
         x, y = (np.rint((v - f[k].attrs['add_offset'].item()) /
                         f[k].attrs['scale_factor'].item()).astype(int) for k,v in zip('xy', angles))
-        d = f['CMI']
+        d = f[field]
         if x.min() < 0 or y.min() < 0 or x.max() >= d.shape[1] or y.max() >= d.shape[0]:
             raise OutsideMap(key)
-        cropped = d[y.min():y.max()+1,x.min():x.max()+1][y-y.min(),x-x.min()]
-        if np.any(cropped == d.attrs['_FillValue'].item()):
+        def crop(dataset):
+            return dataset[y.min():y.max()+1,x.min():x.max()+1][y-y.min(),x-x.min()]
+
+        cropped = crop(d)
+        missing = cropped == d.attrs['_FillValue'].item()
+        if field == 'CMI' and np.any(missing):
             raise ValueError('Missing CMI samples')
-        return (cropped * d.attrs['scale_factor'].item() + d.attrs['add_offset'].item()).astype('<f4')
+        if field != 'CMI':
+            quality = crop(f['DQF'])
+            missing |= (quality & 1 != 0) if field == 'Phase' else (quality != 0)
+        scale = d.attrs['scale_factor'].item() if 'scale_factor' in d.attrs else 1
+        offset = d.attrs['add_offset'].item() if 'add_offset' in d.attrs else 0
+        return np.where(missing, np.nan, cropped * scale + offset).astype('<f4')
+
+
+def cloud_properties(c13):
+    # The prefix includes satellite, sector and the full scan start (tenths).
+    # Never take a product from another minute when one is late.
+    fields = []
+    keys = []
+    try:
+        for product, field in [('ACTP','Phase'), ('ACHA','HT')]:
+            prefix = c13.split('_e',1)[0].replace('CMIP',product).replace('M6C13_', 'M6_') + '_e'
+            files = list(objects(GOES, prefix))
+            if not files:
+                return {}
+            key, size = files[-1]
+            fields.append(satellite_band(key,size,None,field))
+            keys.append(key)
+    except (OSError, ValueError, KeyError) as exc:
+        print('Cloud properties unavailable:', c13, str(exc), flush=True)
+        return {}
+    packed = np.empty(fields[0].shape, dtype=[('phase','u1'),('height','<f4')])
+    packed['phase'] = np.nan_to_num(fields[0],nan=255)
+    packed['height'] = fields[1]
+    return dict(cloudKeys=keys, cloudTop=base64.b64encode(gzip.compress(packed.tobytes(),mtime=0)).decode())
 
 
 def encode_bands(channels):
@@ -176,7 +209,7 @@ def frame(t, stations, radar):
             station={'id':'K'+st,'time':iso(dt),'c':temp}
             break
     return dict(slot=iso(t),sat=iso(ts),radar=iso(tr),station=station,goes=urls,mrms=radar[tr],
-                **encode_bands(bands),echo=radar_crop(radar[tr]))
+                **encode_bands(bands),**cloud_properties(urls[-1]),echo=radar_crop(radar[tr]))
 def attempt(t, stations, radar):
     try:
         return frame(t, stations, radar)

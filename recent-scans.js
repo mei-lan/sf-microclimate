@@ -6,7 +6,7 @@ window.SFRECENT = (() => {
   let worker, nextId=0;
   function work(input) {
     if (!worker) {
-      worker=new Worker('scan-worker.js?v=2');
+      worker=new Worker('scan-worker.js?v=3');
       worker.onmessage=({data})=>{
         const req=requests.get(data.id);
         if (!req) return;
@@ -128,6 +128,25 @@ window.SFRECENT = (() => {
     return (await work({keys:ref.goes,sizes:ref.sizes})).bands;
   }
 
+  // Use the actual CMI filename: the archive display slot can differ from its acquisition.
+  async function cloudProducts(ref) {
+    const c13=ref.goes[2], start=c13.match(/_s(\d{14})_/)[1];
+    const groups=await Promise.all(['ACTP','ACHA'].map(product=>{
+      const prefix=c13.replaceAll('CMIP',product).replace(/-M6C13_G18_.+$/, '-M6_G18_');
+      return files(GOES,prefix);
+    }));
+    const pair=groups.map(group=>group.findLast(file=>file.key.includes('_s'+start+'_')));
+    return pair.every(Boolean) ? pair : null;
+  }
+
+  async function readCloudTop(ref) {
+    const pair=await cloudProducts(ref);
+    if (!pair) return null;
+    const keys=pair.map(file=>file.key);
+    const {bands}=await work({cloudTop:true,keys,sizes:pair.map(file=>file.size)});
+    return {phase:bands[0],height:bands[1],keys};
+  }
+
   const maxAge = sector => (sector === 'conus' ? 18 : 4) * MIN;
   let lastScan;
   async function latest(now = Date.now()) {
@@ -142,17 +161,23 @@ window.SFRECENT = (() => {
     if (lastScan) candidates.push(lastScan.ref);
     const fresh = candidates.filter(ref=>ref.ms<=now && now-ref.ms<=maxAge(ref.sector));
     fresh.sort((a,b)=>b.ms-a.ms || Number(a.sector==='conus')-Number(b.sector==='conus'));
-    let failure;
+    let failure, fallback;
     for (const ref of fresh) {
-      if (ref.header.key === lastScan?.ref.header.key) return lastScan;
+      if (lastScan?.cloudTop && ref.header.key === lastScan.ref.header.key) return lastScan;
       try {
         if (!await verified(ref)) continue;
+        fallback ||= ref;
+        const cloudTop = await readCloudTop(ref);
+        if (!cloudTop) continue;
         const bands = await readBands(ref);
-        lastScan = {ref,bands};
+        lastScan = {ref,bands,cloudTop};
         return lastScan;
       } catch (e) { failure = e; }
     }
+    // Keep satellite and radar available during a cloud-product outage. The
+    // classifier withholds fog anywhere phase or height is unavailable.
+    if (fallback) return {ref:fallback,bands:await readBands(fallback),cloudTop:null};
     throw failure || Error('No recent complete NOAA scan covers San Francisco');
   }
-  return {list,latest,readBands,maxAge};
+  return {list,latest,readBands,readCloudTop,maxAge};
 })();
