@@ -128,6 +128,9 @@
       if (typeof p.bearing === 'number') v.heading = ((p.bearing % 360) + 360) % 360;
       v.cat = cat; v.route = agency === 'SF' ? tag : routeId; v.title = titleOf(agency, tag, info);
       v.kind = kindOf(agency, tag, e.route_type, vehicleId);
+      v.headsign = e.trip.trip_headsign || ''; v.dir = e.trip.direction_id ? 1 : 0;
+      // Assigned to a trip but not yet at its first stop: pulling out of the yard or running empty to the terminal.
+      v.toStart = e.current_stop_sequence === 1 && e.current_status !== 1;   // 1 = stopped at that stop
       v.rx = now; v.ageAtRx = e.timestamp ? Math.max(0, refSec - e.timestamp) : 0;
     });
     // Vehicles that ended their trip or left the area simply stop being listed.
@@ -179,7 +182,7 @@
       if (ageSec > STALE_SEC) return; // too old to show; ingest() clears it out
       const at = drawn(v, now);
       if (!inside(at.lat, at.lon, b, 0)) return;
-      out.push({ id, route: v.route, title: v.title, kind: v.kind,
+      out.push({ id, route: v.route, title: v.title, kind: v.kind, headsign: v.headsign, dir: v.dir, toStart: v.toStart,
         lat: at.lat, lon: at.lon, heading: v.heading, ageSec: Math.max(0, ageSec) });
     });
     return out;

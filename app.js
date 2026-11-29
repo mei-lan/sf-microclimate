@@ -227,7 +227,7 @@
     let text = '';
     // tapping a vehicle shows just its line and the vehicles on it; tapping one again, or anywhere else, brings them all back
     if (tapped) R.routes.only = hit.vehicle && hit.vehicle.route !== R.routes.only ? hit.vehicle.route : null;
-    if (hit.vehicle) text = hit.vehicle.title + ' · ' + (KIND[hit.vehicle.kind] || 'transit');
+    if (hit.vehicle) text = hit.vehicle.title + ' · ' + (KIND[hit.vehicle.kind] || 'transit') + (hit.vehicle.toStart ? ' · heading to first stop' : '');
     else if (hit.lat != null) {
       let best = null, bd = 1.3;                 // km
       for (const [name, lat, lon] of HOODS) {

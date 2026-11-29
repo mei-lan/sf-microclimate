@@ -565,56 +565,97 @@
   const LRV4 = [".ooooooooooo.", "owwwwwwwwwwwo", "obgbgbobgbgyo", "obbbbbobbbbbo", "ookoookoookoo"];
   let drawn = [];                   // what was drawn last frame, for picking
   const routeState = { on: false, only: null };
-  let routeLines = {};              // route -> { rgb, lines: [Float32Array of u,v pairs] }
+  let routeLines = {};              // route -> { rgb, lines: [Float32Array of u,v pairs], alts: [{ m, line }], heads }
   function setRoutes(R) {
     routeLines = {};
+    const uv = l => {
+      const a = new Float32Array(l.length);
+      for (let i = 0; i < l.length; i += 2) { const [u, v] = llToUV(l[i], l[i + 1]); a[i] = u; a[i + 1] = v; }
+      return a;
+    };
     for (const [id, r] of Object.entries(R || {})) {
       const n = parseInt(r.color.slice(1), 16);
-      routeLines[id] = { rgb: [n >> 16, (n >> 8) & 255, n & 255], name: r.name, lines: r.lines.map(l => {
-        const a = new Float32Array(l.length);
-        for (let i = 0; i < l.length; i += 2) { const [u, v] = llToUV(l[i], l[i + 1]); a[i] = u; a[i + 1] = v; }
-        return a;
-      }) };
+      routeLines[id] = { rgb: [n >> 16, (n >> 8) & 255, n & 255], name: r.name, lines: r.lines.map(uv),
+                         alts: (r.alts || []).map(a => ({ m: a.m, line: uv(a.line), on: 0 })), heads: r.heads || {} };
     }
   }
   /* A vehicle or a route line is on the ground. Towers, landmarks and bridges (flagged tall in the art)
      hide it whenever they stand in front of it; so does a hill that rises well above it. Ordinary houses
      and trees do not, or the streets behind them would show nothing at all. */
   const hideTol = () => Math.round(2.5 * S);
-  function drawRoutes(out, active) {
-    if (!routeState.on && !routeState.only) return;
-    const OXs = OX1 * S, TOPs = TOP1 * S, tol = hideTol(), rows = bh + ext, thick = S === 4 && routeState.only ? 2 : 1;
-    for (const [id, r] of Object.entries(routeLines)) {
-      if (routeState.only ? id !== routeState.only : !active.has(id)) continue;
-      const c = r.rgb;
-      for (const l of r.lines) {
-        let px = 0, py = 0;
-        for (let i = 0; i < l.length; i += 2) {
-          const x = Math.round(OXs + (l[i] - l[i + 1]) * 4 * S) - ax0, y = Math.round(TOPs + (l[i] + l[i + 1]) * 2 * S) - ay0;
-          if (i && !((x < 0 && px < 0) || (y < 0 && py < 0) || (x >= bw && px >= bw) || (y >= rows && py >= rows))) {
-            // walk the segment on the ground lattice, lifting each step onto the terrain
-            let dx = Math.abs(x - px), dy = Math.abs(y - py), sx = px < x ? 1 : -1, sy = py < y ? 1 : -1, err = dx - dy, qx = px, qy = py;
-            for (let guard = 0; guard < 6000; guard++) {
-              if (qx >= 0 && qy >= 0 && qx < bw && qy < rows) {
-                const g0 = gbuf[qy * bw + qx], s0 = g0 < 0 ? 0 : g0 & 255;
-                for (let w = 0; w < thick; w++) {
-                  const yy = qy - s0 - w;
-                  if (yy < 0 || yy >= bh) continue;
-                  const k = yy * bw + qx;
-                  if (hbuf[k] > s0 + ((mbuf[k] & 16) ? 0 : tol)) continue;
-                  const o = k * 4;
-                  out[o] += (c[0] - out[o]) * 0.82; out[o + 1] += (c[1] - out[o + 1]) * 0.82; out[o + 2] += (c[2] - out[o + 2]) * 0.82;
-                }
-              }
-              if (qx === x && qy === y) break;
-              const e2 = 2 * err;
-              if (e2 > -dy) { err -= dy; qx += sx; }
-              if (e2 < dx) { err += dx; qy += sy; }
+  /* One path onto the picture. dash > 0 draws it dotted: `dash` steps on, `dash` steps off. */
+  function strokeLine(out, l, c, thick, dash) {
+    const OXs = OX1 * S, TOPs = TOP1 * S, tol = hideTol(), rows = bh + ext;
+    let px = 0, py = 0, n = 0;
+    for (let i = 0; i < l.length; i += 2) {
+      const x = Math.round(OXs + (l[i] - l[i + 1]) * 4 * S) - ax0, y = Math.round(TOPs + (l[i] + l[i + 1]) * 2 * S) - ay0;
+      if (i && !((x < 0 && px < 0) || (y < 0 && py < 0) || (x >= bw && px >= bw) || (y >= rows && py >= rows))) {
+        // walk the segment on the ground lattice, lifting each step onto the terrain
+        let dx = Math.abs(x - px), dy = Math.abs(y - py), sx = px < x ? 1 : -1, sy = py < y ? 1 : -1, err = dx - dy, qx = px, qy = py;
+        for (let guard = 0; guard < 6000; guard++) {
+          if (qx >= 0 && qy >= 0 && qx < bw && qy < rows && !(dash && (n % (2 * dash)) >= dash)) {
+            const g0 = gbuf[qy * bw + qx], s0 = g0 < 0 ? 0 : g0 & 255;
+            for (let w = 0; w < thick; w++) {
+              const yy = qy - s0 - w;
+              if (yy < 0 || yy >= bh) continue;
+              const k = yy * bw + qx;
+              if (hbuf[k] > s0 + ((mbuf[k] & 16) ? 0 : tol)) continue;
+              const o = k * 4;
+              out[o] += (c[0] - out[o]) * 0.82; out[o + 1] += (c[1] - out[o + 1]) * 0.82; out[o + 2] += (c[2] - out[o + 2]) * 0.82;
             }
           }
-          px = x; py = y;
+          n++;
+          if (qx === x && qy === y) break;
+          const e2 = 2 * err;
+          if (e2 > -dy) { err -= dy; qx += sx; }
+          if (e2 < dx) { err += dx; qy += sy; }
         }
       }
+      px = x; py = y;
+    }
+  }
+  /* How far a point is from a path, in map cells (one cell is about 220 m). */
+  function pathDist(u, v, l) {
+    let best = 1e9;
+    for (let i = 0; i + 3 < l.length; i += 2) {
+      const ax = l[i], ay = l[i + 1], dx = l[i + 2] - ax, dy = l[i + 3] - ay;
+      const t = clamp(((u - ax) * dx + (v - ay) * dy) / (dx * dx + dy * dy || 1e-9), 0, 1);
+      best = Math.min(best, Math.hypot(u - ax - t * dx, v - ay - t * dy));
+    }
+    return best;
+  }
+  /* A route's other paths (branches, other terminals) are drawn, dotted, only while a vehicle is using one:
+     it is either on that stretch, away from the usual path, or its headsign names a destination only they serve. */
+  const NEAR = 45 / 220, CLEAR = 12 / 220;
+  function markAlts(list) {
+    const use = (r, need) => {
+      let any = false;
+      for (const a of r.alts) if ((a.m & need) === need) { a.on = frameNo; any = true; }
+      if (!any) for (const a of r.alts) if (a.m & need) a.on = frameNo;
+    };
+    for (const vh of list) {
+      const r = routeLines[vh.route];
+      if (!r || !r.alts.length || (routeState.only && vh.route !== routeState.only)) continue;
+      const bound = r.heads[vh.dir + '|' + String(vh.headsign || '').toLowerCase().replace(/[^a-z0-9]/g, '')];
+      if (bound) use(r, bound);
+      const [u, v] = llToUV(vh.lat, vh.lon);
+      let dMain = 1e9;
+      for (const l of r.lines) dMain = Math.min(dMain, pathDist(u, v, l));
+      if (dMain < CLEAR) continue;
+      for (const a of r.alts) {
+        const d = pathDist(u, v, a.line);
+        if (d < NEAR && dMain > d + CLEAR) use(r, a.m);
+      }
+    }
+  }
+  function drawRoutes(out, list) {
+    if (!routeState.on && !routeState.only) return;
+    const active = new Set(list.map(q => q.route)), thick = S === 4 && routeState.only ? 2 : 1;
+    markAlts(list);
+    for (const [id, r] of Object.entries(routeLines)) {
+      if (routeState.only ? id !== routeState.only : !active.has(id)) continue;
+      for (const l of r.lines) strokeLine(out, l, r.rgb, thick, 0);
+      for (const a of r.alts) if (a.on === frameNo) strokeLine(out, a.line, r.rgb, thick, S === 4 ? 2 : 1);
     }
   }
   function drawVehicles(out, g, now) {
@@ -623,7 +664,7 @@
     if (!T || !wx.live) return;     // replays and demos are not now: no live vehicles on them
     const list = T.vehicles(now), dim = lerp(1, 0.78, g.night);
     const OXs = OX1 * S, TOPs = TOP1 * S, tol = hideTol(), ink = [38, 40, 58];
-    drawRoutes(out, new Set(list.map(q => q.route)));
+    drawRoutes(out, list);
     for (const vh of list) {
       if (routeState.only && vh.route !== routeState.only) continue;
       const [u, v] = llToUV(vh.lat, vh.lon);
