@@ -69,6 +69,32 @@
   #credits.open { display: block; }
   #credits.open + #zoom { visibility: hidden; }
   #credits a { color: inherit; }
+  #visitor, #visitorDock, #visitorCard, #visitorShadow { position: fixed; }
+  #visitorDock, #visitorCard { left: 10px; bottom: 61px; }
+  #visitorDock { padding: 11px 11px 11px 44px; color: var(--ink); font: inherit; border: 0; cursor: grab; touch-action: none; }
+  #visitor { bottom: 58px; left: 10px; padding: 0; width: 44px; height: 52px; border: 0; color: inherit;
+    background: transparent; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; z-index: 3; }
+  #visitor canvas { image-rendering: pixelated; width: 40px; height: 50px; pointer-events: none; transform-origin: 55% 12%; }
+  #visitor.placed, #visitor.held { bottom: auto; transform: translate(-50%,-100%); }
+  #visitor.held { pointer-events: none; cursor: grabbing; }
+  #visitor.dragging { outline: none; }
+  #visitor.held canvas { width: 49px; height: 61px; animation: squirm .54s ease-in-out infinite alternate; }
+  @keyframes squirm { from { transform: translateY(-2px) rotate(-9deg); } to { transform: translateY(1px) rotate(8deg); } }
+  @media (prefers-reduced-motion: reduce) { #visitor.held canvas { animation: none; } }
+  #visitorShadow { width: 22px; height: 7px; border-radius: 50%; background: rgba(26,30,32,.58);
+    box-shadow: 0 0 0 1px #f6f3d8aa; transform: translate(-50%,-50%); pointer-events: none; z-index: 1; }
+  #visitorCard { box-sizing: border-box; width: min(350px,calc(100vw - 114px)); max-height: min(32vh,260px); overflow: auto;
+    padding: 9px 12px; font-size: 12px; z-index: 2; }
+  #visitorCard h2 { margin: 2px 0; font-size: 15px; padding-right: 18px; }
+  #visitorCard p { margin: 4px 0; }
+  #visitorCard button { cursor: pointer; color: inherit; font: inherit; background: transparent; }
+  #visitorClose { position: absolute; right: 4px; top: 3px; border: 0; font-size: 18px !important; }
+  #visitorMove { border: 0; padding: 2px 0; text-decoration: underline; }
+  #visitorStops { margin-top: 7px; border-top: 1px solid var(--soft); padding-top: 6px; }
+  #visitorStops summary { cursor: pointer; }
+  #visitorStops ul { margin: 5px 0; padding-left: 16px; }
+  #visitorStops li { margin: 4px 0; }
+  #visitorCoord, #visitorVehicles { color: var(--soft); }
   @media (max-width: 700px) {
     #labels span { font-size: 9px; line-height: 12px; padding: 0 3px; }
     header { padding: 6px 9px 7px; } #summary { font-size: 13px; }
@@ -77,6 +103,14 @@
 </head>
 <body>
 <div id="stage"><canvas id="map"></canvas><div id="labels"></div><div id="tip"></div></div>
+<span id="visitorShadow" hidden></span>
+<button id="visitorDock" class="card" tabindex="-1" aria-hidden="true">Drag to explore</button>
+<button id="visitor" aria-label="Pick up the explorer" title="Drag onto the map, or tap and choose a spot"><canvas width="32" height="40"></canvas></button>
+<section id="visitorCard" class="card" aria-label="Selected location" hidden>
+  <button type="button" id="visitorClose" aria-label="Put the explorer away">×</button>
+  <h2 id="visitorPlace"></h2><div id="visitorCondition"></div><p id="visitorCoord"></p>
+  <div id="visitorStops"></div><p id="visitorVehicles"></p><button id="visitorMove" type="button">Move explorer</button>
+</section>
 <header class="card">
   <div class="heading"><h1>San Francisco</h1><span class="views"><button class="view-button" type="button" id="satellite" aria-controls="map" aria-pressed="false" hidden>Satellite</button><button class="view-button" type="button" id="radar" aria-controls="map" aria-pressed="false" hidden>Radar</button></span></div>
   <p id="now">&nbsp;</p>
@@ -95,7 +129,8 @@
 <p id="credits" class="card">Map drawn from © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors and
   <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Mapzen terrain tiles</a>. Fog and sun from NOAA GOES-18 imagery
   served by the Iowa Environmental Mesonet; rain from NOAA MRMS radar. Transit positions and Muni route lines from 511 SF Bay via Catenary Maps.
-  Fog is detected from above, so fog under higher cloud is not shown.</p>
+  Stop locations and routes from agency GTFS feeds via <a href="https://mobilitydatabase.org/">Mobility Database</a> and 511 via Catenary.
+  Recent satellite files are read with <a href="https://github.com/usnistgov/h5wasm">NIST h5wasm</a>. Nearby addresses from <a href="https://data.sfgov.org/d/3mea-di5p">DataSF</a>. Fog is detected from above, so fog under higher cloud is not shown.</p>
 <div id="zoom" class="card" role="group" aria-label="Map zoom"><button id="zoomOut" aria-label="Zoom out">−</button><button id="zoomIn" aria-label="Zoom in">+</button></div>
 <footer>
   <span id="src" class="card">&nbsp;</span>
@@ -107,10 +142,12 @@
 <script src="luts.js?v=239ae9556677"></script>
 <script src="replay.js?v=239ae9556677"></script>
 <script src="replay-rain.js?v=239ae9556677"></script>
-<script src="weather.js?v=6b6338016a10"></script>
+<script src="recent-scans.js?v=f510c0dcfbe2"></script>
+<script src="weather.js?v=84ee45fc4689"></script>
 <script src="transit.js?v=239ae9556677"></script>
 <script src="routes.js?v=239ae9556677"></script>
-<script src="render.js?v=5d22513943c7"></script>
-<script src="app.js?v=3e9f05edc8c1"></script>
+<script src="render.js?v=9f57e3d20356"></script>
+<script src="visitor.js?v=2109a3efdc76"></script>
+<script src="app.js?v=493d915a1ecb"></script>
 </body>
 </html>

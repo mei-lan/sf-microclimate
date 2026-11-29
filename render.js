@@ -613,10 +613,16 @@
       cloudV += dt*motion.cloud.y*NC/WG*4;
     }
     if (motion.fog) {
-      const scale = dt*NC/WG*4;
-      fogX += 4*(motion.fog.x-motion.fog.y)*scale;
-      fogY += 2*(motion.fog.x+motion.fog.y)*scale;
-    } else if (!wx.live && !wx.archived) {
+      const vx = 4*(motion.fog.x-motion.fog.y)*NC/WG*4;
+      const vy = 2*(motion.fog.x+motion.fog.y)*NC/WG*4;
+      const speed = Math.hypot(vx,vy);
+      // Keep the measured bearing legible even for a subpixel shift between scans.
+      if (speed > 0) {
+        const scale = dt*clamp(speed,0.72,1.8)/speed;
+        fogX += vx*scale; fogY += vy*scale;
+      }
+    } else {
+      // Keep the billows drifting on a held scan even when image matching is inconclusive.
       fogX += dt*0.7; fogY -= dt*0.18;
     }
   }
@@ -953,6 +959,32 @@
     const [lat, lon] = uvToLL(u, v);
     return { lat, lon, vehicle: best };
   }
+  // Invert the same surface used by llToScreen, including hills and the flat scan views.
+  function landingAt(cx,cy,source) {
+    if (!L1) return null;
+    const [mx,my] = toMap(cx,cy), a = (mx-OX1)/4;
+    const plane = source === 'radar' ? 0 : ALT;
+    let best = null, error = Infinity;
+    for (let h = source ? plane : 64; h >= (source ? plane : 0); h--) {
+      const b=(my+h-TOP1)/2, u=(a+b)/2, v=(b-a)/2;
+      if (u<0 || v<0 || u>=NC || v>=NC) continue;
+      const d = source ? 0 : Math.abs(h-terrainAt(u,v));
+      if (d >= error) continue;
+      const [lat,lon] = uvToLL(u,v), [x,y]=groundXY(u,v);
+      const k=(Math.floor(y)*W1+Math.floor(x))*4;
+      best={lat,lon,water:!!(L1.meta[k+1]&128)}; error=d;
+      if (!d) break;
+    }
+    return error<=1.5 ? best : null;
+  }
+  function localConditions(lat,lon,elev) {
+    if (!wx) return 'Waiting for observations';
+    const [u,v]=llToUV(lat,lon), cloud=sampleGrid(wx.cloud,u,v);
+    const kind=conditionAt(lat,lon,elev);
+    const labels={rain:'Rain',fog:'Fog',cloudy:'Cloudy',sun:'Sunny',clear:'Clear night'};
+    if ((kind==='sun' || kind==='clear') && cloud>=0.12) return 'Thin high cloud';
+    return labels[kind];
+  }
   function conditionAt(lat, lon, elev) {
     if (!wx) return null;
     const [u, v] = llToUV(lat, lon);
@@ -963,6 +995,6 @@
     return elev > -1 ? 'sun' : 'clear';
   }
 
-  window.SFRENDER = { init, attach, resize, setWeather, frame, pick, conditionAt, llToUV, llToScreen, cam, setView,
+  window.SFRENDER = { init, attach, resize, setWeather, frame, pick, landingAt, localConditions, conditionAt, llToUV, llToScreen, cam, setView,
                       zoomAt, home, fitZoom, toMap, levelFor, setRoutes, routes: routeState, setTileBase: b => { tileBase = b; } };
 })();

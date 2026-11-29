@@ -52,6 +52,7 @@
   const fmt = d => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   let elev = 0, current = null, liveFrame = null, mode = '';
   let historyOpen = false, frames = [], frameIndex = 0, generation = 0, timer = 0, playing = false;
+  const visitor=window.SFVisitor({view:()=>({w:current,elev,mode}),neighborhoods:HOODS});
   const decoded = new Map();
   const scanTime = new Intl.DateTimeFormat('en-US', {
     timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric',
@@ -83,7 +84,7 @@
     $('now').textContent = w.replay
       ? 'Replay · ' + d.toLocaleDateString('en-GB', { ...sf, day: 'numeric', month: 'long', year: 'numeric' })
         + ', ' + d.toLocaleTimeString([], { ...sf, hour: 'numeric', minute: '2-digit' }) + (w.radarOnly ? ' · real radar data' : ' · real satellite data')
-      : w.live ? d.toLocaleDateString([], { weekday: 'long' }) + ' ' + fmt(d) : 'Demo · made-up weather · ' + fmt(d);
+      : w.live ? 'Live · '+(w.tSat ? scanTime.format(w.tSat) : fmt(d)) : 'Demo · made-up weather · ' + fmt(d);
     if (hourOverride != null) $('now').textContent = (w.live ? 'Live weather' : w.replay ? 'Replay weather' : 'Demo weather') + ' · light set to ' + hourText(hourOverride);
     if (w.archived) $('now').textContent = 'Replay · ' + scanTime.format(w.time);
     $('satellite').hidden = !w.infrared;
@@ -149,6 +150,7 @@
         }
       }
       liveFrame = w;
+      if (w.live && !historyOpen) refreshRecent();
       if (!historyOpen || !current) showFrame(w);
     } catch (e) {
       if (!historyOpen) $('summary').textContent = 'Live data did not load (' + e.message + '). Retrying in a minute.';
@@ -204,6 +206,7 @@
     last = ms;
     const info = R.frame(still ? Number(still) : ms / 1000, clock(), mode);
     if (!info) return;
+    visitor.update(ms);
     placeLabels();
     const key = Math.round(info.sun.elev * 4) + '/' + Math.round(info.overcast * 10) + '/' + Math.round(info.fog * 10);
     if (key !== lastSkyKey) {
@@ -268,6 +271,7 @@
       const index = Math.max(0, Math.min(frames.length, position + (ev.key === 'ArrowRight' ? 1 : -1)));
       if (index !== position) {
         if (index === frames.length) leaveHistory();
+        else if (!historyOpen) latestBeforeLive();
         else selectFrame(index);
       }
       return;
@@ -415,6 +419,7 @@
     $('scrub').value = index;
     const stamp = scanTime.format(new Date(ref.slot));
     $('scrub').setAttribute('aria-valuetext', stamp);
+    if (ref.direct && !decoded.has(ref.sat)) $('historyStatus').textContent='Reading NOAA scan…';
     try {
       const entry = await observation(ref);
       if (ticket !== generation) return;
@@ -430,7 +435,7 @@
       updateFiles(entry);
       const newest = new Date(frames[frames.length-1].slot);
       const stale = Date.now() - newest > 90 * 60000;
-      $('historyStatus').textContent = 'Last 24 h · ' + (ref.path ? '1 min scan' : '5 min scan')
+      $('historyStatus').textContent = 'Last 24 h · ' + (isRapid(ref) ? '1 min scan' : '5 min scan')
         + (stale ? ' · archive ends ' + scanTime.format(newest) : '');
       if (playing) {
         if (!originClock) resetPlaybackClock();
@@ -452,9 +457,59 @@
     $('files').hidden = true;
     $('scrub').value = frames.length;
     $('scrub').setAttribute('aria-valuetext', 'Live');
-    if (frames.length) $('historyStatus').textContent = timelineLabel;
+    updateTimeline();
+    refreshRecent();
     if (liveFrame) showFrame(liveFrame);
     else { current = window.SFSTATE = null; $('map').style.visibility = 'hidden'; refresh(); }
+  }
+
+  let published = [], recent = [], recentJob = null, lastRecent = '';
+  const isRapid = f => !!f.path || (f.direct && f.sector !== 'conus');
+  function updateTimeline() {
+    if (historyOpen) return;
+    const end = published.at(-1)?.ms || 0;
+    const merged = published.concat(recent.filter(f=>f.ms>end && (!liveFrame?.tSat || f.ms < +liveFrame.tSat-1000)));
+    if (!merged.length) return;
+    const endMinute = Math.floor(merged.at(-1).ms/60000);
+    frames = merged.filter(f=>Math.floor(f.ms/60000)>=endMinute-1440);
+    const rapid=frames.some(isRapid), regional=frames.some(f=>!isRapid(f));
+    timelineLabel = 'Last 24 h · '+(rapid && regional?'1–5':rapid?'1':'5')+' min scans';
+    const lag = liveFrame?.tSat - frames.at(-1).ms;
+    if (lag>6*60000) timelineLabel = 'History through '+scanTime.format(new Date(frames.at(-1).ms));
+    $('scrub').max = frames.length;
+    $('scrub').value = frames.length;
+    $('scrub').setAttribute('aria-valuetext','Live');
+    $('scrub').disabled = $('play').disabled = false;
+    $('historyStatus').textContent = timelineLabel;
+  }
+  function refreshRecent() {
+    if (recentJob) return recentJob;
+    if (historyOpen || !liveFrame?.tSat || !published.length) return;
+    const after=published.at(-1).ms, live=liveFrame, key=after+'/'+Number(live.tSat);
+    if (lastRecent===key) { updateTimeline(); return; }
+    recentJob=SFRECENT.list(after,live).then(refs=>{
+      recent=refs; lastRecent=key; updateTimeline();
+      if (!historyOpen && live===liveFrame && !live.motion && refs.length) {
+        previousArchivedScan(live).then(prev=>{
+          if (prev && live===liveFrame && !historyOpen && !live.motion) {
+            live.motion=WX.scanMotion(prev,live);
+            showFrame(live);
+          }
+        }).catch(()=>{});
+      }
+    }).catch(()=>updateTimeline()).finally(()=>{
+      recentJob=null;
+      if (!historyOpen && liveFrame?.tSat && +liveFrame.tSat!==+live.tSat) refreshRecent();
+    });
+    return recentJob;
+  }
+  async function latestBeforeLive() {
+    const ticket=++generation;
+    if (liveFrame?.tSat - frames.at(-1)?.ms > 75000) {
+      $('historyStatus').textContent='Checking recent scans…';
+      await refreshRecent();
+    }
+    if (ticket===generation && !historyOpen && frames.length) selectFrame(frames.length-1);
   }
 
   let loadingArchive = false;
@@ -479,16 +534,9 @@
       }).map(f => ({...f, ms: Date.parse(f.slot)}));
       const merged = [...fine, ...fallback].sort((a,b) => a.ms - b.ms);
       if (!merged.length) throw new Error('No archived scans');
-      const endMinute = Math.floor(merged[merged.length - 1].ms / 60000);
-      frames = merged.filter(f => Math.floor(f.ms / 60000) >= endMinute - 1440);
-      const hasRapid = frames.some(f => f.path), hasRegional = frames.some(f => !f.path);
-      const cadence = hasRapid && hasRegional ? '1–5' : hasRapid ? '1' : '5';
-      timelineLabel = 'Last 24 h · ' + cadence + ' min scans';
-      $('scrub').max = frames.length;     // the final stop returns to the live feeds
-      $('scrub').value = frames.length;
-      $('scrub').setAttribute('aria-valuetext', 'Live');
-      $('scrub').disabled = $('play').disabled = false;
-      $('historyStatus').textContent = timelineLabel;
+      published = merged;
+      updateTimeline();
+      refreshRecent();
       const w = liveFrame;
       if (w?.tSat && !w.motion) {
         const prev = await previousArchivedScan(w).catch(() => null);
@@ -510,6 +558,7 @@
     stopPlayback();
     const index = Number($('scrub').value);
     if (index === frames.length) leaveHistory();
+    else if (!historyOpen && index===frames.length-1) latestBeforeLive();
     else selectFrame(index);
   };
   try { $('speed').value = localStorage.getItem('sf-playback-speed') || '1'; } catch (_) {}

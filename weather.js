@@ -570,18 +570,25 @@
   }
 
   async function archiveFrame(entry) {
-    const im = await loadImage('data:image/png;base64,' + entry.bands);
-    const cv = document.createElement('canvas');
-    cv.width = im.width; cv.height = im.height;
-    const ctx = cv.getContext('2d');
-    ctx.drawImage(im, 0, 0);
-    const d = ctx.getImageData(0, 0, im.width, im.height).data;
-    const sample = (lat, lon, band) => {
-      const x = clamp(Math.floor((lon - M.W) / (M.E - M.W) * im.width), 0, im.width-1);
-      const y = clamp(Math.floor((M.N - lat) / (M.N - M.S) * im.height), 0, im.height-1);
-      return d[(y*im.width+x)*4+band];
+    let d, width, height;
+    if (entry.direct) {
+      d = await window.SFRECENT.pixels(entry);
+      width = height = 270;
+    } else {
+      const im = await loadImage('data:image/png;base64,' + entry.bands);
+      const cv = document.createElement('canvas');
+      width = cv.width = im.width; height = cv.height = im.height;
+      const ctx = cv.getContext('2d');
+      ctx.drawImage(im,0,0);
+      d = ctx.getImageData(0,0,width,height).data;
+    }
+    const sample = (lat,lon,band) => {
+      const x = clamp(Math.floor((lon-M.W)/(M.E-M.W)*width),0,width-1);
+      const y = clamp(Math.floor((M.N-lat)/(M.N-M.S)*height),0,height-1);
+      return d[(y*width+x)*4+band];
     };
     let radar = {};
+    if (entry.direct && entry.radar) radar = await mrmsFrame(M,entry.radar).catch(() => ({}));
     if (entry.echo && entry.radar) {
       const echo = Float32Array.from(atob(entry.echo), c => c.charCodeAt(0) ? (c.charCodeAt(0)-65)/2 : NO_ECHO);
       radar = mrmsGrid(M, echo, -12263, 3789, 29, 24, new Date(entry.radar));
