@@ -249,7 +249,7 @@
   }, { passive: false });
   stage.addEventListener('dblclick', ev => { const p = local(ev); lastInput = performance.now(); R.zoomAt(p[0], p[1], 2); });
   window.addEventListener('keydown', ev => {
-    if (ev.target && ev.target.tagName === 'INPUT') return;
+    if (ev.target?.matches('input, select')) return;
     const step = 40 * (window.devicePixelRatio || 1) / R.cam.z, k = ev.key;
     lastInput = performance.now();
     if (k === '+' || k === '=') R.zoomAt(stage.clientWidth / 2, stage.clientHeight / 2, 1.5);
@@ -310,36 +310,92 @@
       links.appendChild(link);
     };
     entry.goes.forEach((key, i) => add(['Visible', '3.9 µm', '10.3 µm'][i], 'https://noaa-goes18.s3.amazonaws.com/' + key));
-    add('Radar', 'https://noaa-mrms-pds.s3.amazonaws.com/' + entry.mrms);
+    if (entry.mrms) add('Radar', 'https://noaa-mrms-pds.s3.amazonaws.com/' + entry.mrms);
     if (entry.station) links.append(document.createTextNode(entry.station.id + ' · ' + entry.station.c + ' °C · ' + scanTime.format(new Date(entry.station.time))));
     $('files').hidden = false;
   }
 
+  const dataRoot = 'https://raw.githubusercontent.com/mei-lan/sf-microclimate/weather-history/';
+  const hourCache = new Map();
+  let timelineLabel = 'Last 24 h', originScan = 0, originClock = 0;
+  const minuteDuration = 450;
+  const speed = () => Number($('speed').value);
+
+  async function readJSON(path) {
+    const response = await fetch(dataRoot + path, {cache: 'no-cache'});
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    return response.json();
+  }
+
+  function readHour(ref) {
+    if (!hourCache.has(ref.path)) {
+      const promise = readJSON(ref.path).catch(error => { hourCache.delete(ref.path); throw error; });
+      hourCache.set(ref.path, promise);
+      if (hourCache.size > 4) hourCache.delete(hourCache.keys().next().value);
+    }
+    return hourCache.get(ref.path);
+  }
+
+  async function observation(ref) {
+    if (!ref.path) return ref;
+    const hour = await readHour(ref);
+    const entry = hour.frames[new Date(ref.slot).getUTCMinutes()];
+    if (entry?.slot !== ref.slot) throw new Error('Scan unavailable');
+    return {...entry, echo: hour.echoes[entry.mrms]};
+  }
+
+  function resetPlaybackClock() {
+    originScan = frames[frameIndex]?.ms || 0;
+    originClock = performance.now();
+  }
+
+  function scheduleNext() {
+    clearTimeout(timer);
+    const next = frameIndex + 1;
+    if (next === frames.length) {
+      timer = setTimeout(() => { originClock = 0; selectFrame(0); }, minuteDuration / speed());
+      return;
+    }
+    const toClock = minuteDuration / (60000 * speed());
+    const delay = originClock + (frames[next].ms - originScan) * toClock - performance.now();
+    timer = setTimeout(() => {
+      const target = originScan + (performance.now() - originClock) / toClock;
+      let i = next;
+      while (i + 1 < frames.length && frames[i+1].ms <= target) i++;
+      selectFrame(i);
+    }, Math.max(0, delay));
+  }
+
   async function selectFrame(index) {
-    const ticket = ++generation, entry = frames[index];
+    const ticket = ++generation, ref = frames[index];
     historyOpen = true;
     $('goLive').setAttribute('aria-pressed', 'false');
     frameIndex = index;
     $('scrub').value = index;
-    const stamp = scanTime.format(new Date(entry.slot));
+    const stamp = scanTime.format(new Date(ref.slot));
     $('scrub').setAttribute('aria-valuetext', stamp);
     try {
-      let w = decoded.get(entry.slot);
+      const entry = await observation(ref);
+      if (ticket !== generation) return;
+      let w = decoded.get(entry.sat);
       if (!w) {
         w = await WX.archiveFrame(entry);
         if (ticket !== generation) return;
         if (decoded.size >= 8) decoded.delete(decoded.keys().next().value);
-        decoded.set(entry.slot, w);
+        decoded.set(entry.sat, w);
       }
       showFrame(w);
+      last = 0;
       updateFiles(entry);
       const newest = new Date(frames[frames.length-1].slot);
       const stale = Date.now() - newest > 90 * 60000;
-      $('historyStatus').textContent = 'Last 24 h · 5 min steps' + (frames.length < 289 ? ' · gaps in archive' : '')
+      $('historyStatus').textContent = 'Last 24 h · ' + (ref.path ? '1 min scan' : '5 min scan')
         + (stale ? ' · archive ends ' + scanTime.format(newest) : '');
       if (playing) {
-        clearTimeout(timer);
-        timer = setTimeout(() => selectFrame((index + 1) % frames.length), 450);
+        if (!originClock) resetPlaybackClock();
+        const ahead = frames[Math.min(index + 3, frames.length - 1)];
+        if (ahead.path && ahead.path !== ref.path) readHour(ahead).catch(() => {});
+        scheduleNext();
       }
     } catch (error) {
       if (ticket !== generation) return;
@@ -355,7 +411,7 @@
     $('files').hidden = true;
     $('scrub').value = frames.length;
     $('scrub').setAttribute('aria-valuetext', 'Live');
-    if (frames.length) $('historyStatus').textContent = 'Last 24 h · 5 min steps';
+    if (frames.length) $('historyStatus').textContent = timelineLabel;
     if (liveFrame) showFrame(liveFrame);
     else { current = window.SFSTATE = null; $('map').style.visibility = 'hidden'; refresh(); }
   }
@@ -365,18 +421,31 @@
     if (scene || historyOpen || loadingArchive) return;
     loadingArchive = true;
     try {
-      const url = 'https://raw.githubusercontent.com/mei-lan/sf-microclimate/weather-history/coast-5min.json';
-      const response = await fetch(url, { cache: 'no-cache' });
-      if (!response.ok) throw new Error('HTTP ' + response.status);
-      const archive = await response.json();
+      const [regional, rapid] = await Promise.allSettled([readJSON('coast-5min.json'), readJSON('rapid/index.json')]);
       if (historyOpen) return;
-      if (archive.version !== 2 || archive.stepMinutes !== 5 || !archive.frames.length) throw new Error('Invalid archive');
-      frames = archive.frames;
+      const coarse = regional.value?.version === 2 ? regional.value.frames : [];
+      const fine = rapid.value?.version === 1 ? rapid.value.hours.flatMap(h => h.slots.map(slot => ({
+        slot, ms: Date.parse(slot), path: 'rapid/' + h.hour + '.json?v=' + h.version,
+      }))) : [];
+      // A regional composite can use a scan from four minutes before its display time.
+      // Keep it only when it adds an observation more recent than the last rapid scan.
+      const fineMinutes = new Set(fine.map(f => Math.floor(f.ms / 60000)));
+      const fallback = coarse.filter(f => {
+        for (let m = Math.floor(Date.parse(f.sat)/60000); m <= Math.floor(Date.parse(f.slot)/60000); m++) {
+          if (fineMinutes.has(m)) return false;
+        }
+        return true;
+      }).map(f => ({...f, ms: Date.parse(f.slot)}));
+      const merged = [...fine, ...fallback].sort((a,b) => a.ms - b.ms);
+      if (!merged.length) throw new Error('No archived scans');
+      const cutoff = merged[merged.length - 1].ms - 24 * 3600000;
+      frames = merged.filter(f => f.ms >= cutoff - 1000);
+      timelineLabel = fine.length ? (fallback.length ? 'Last 24 h · 1–5 min scans' : 'Last 24 h · 1 min scans') : 'Last 24 h · 5 min scans';
       $('scrub').max = frames.length;     // the final stop returns to the live feeds
       $('scrub').value = frames.length;
       $('scrub').setAttribute('aria-valuetext', 'Live');
       $('scrub').disabled = $('play').disabled = false;
-      $('historyStatus').textContent = 'Last 24 h · 5 min steps';
+      $('historyStatus').textContent = timelineLabel;
     } catch (error) {
       if (!frames.length) $('historyStatus').textContent = 'History unavailable · retrying';
     } finally {
@@ -392,10 +461,16 @@
     if (index === frames.length) leaveHistory();
     else selectFrame(index);
   };
+  try { $('speed').value = localStorage.getItem('sf-playback-speed') || '1'; } catch (_) {}
+  if (!speed()) $('speed').value = '1';
+  $('speed').onchange = () => {
+    try { localStorage.setItem('sf-playback-speed', $('speed').value); } catch (_) {}
+    if (playing) { resetPlaybackClock(); scheduleNext(); }
+  };
   $('play').onclick = () => {
     if (playing) stopPlayback();
     else {
-      playing = true; $('play').textContent = 'Pause';
+      playing = true; originClock = 0; $('play').textContent = 'Pause';
       selectFrame(historyOpen ? (frameIndex + 1) % frames.length : 0);
     }
   };

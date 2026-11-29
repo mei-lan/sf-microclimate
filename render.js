@@ -479,12 +479,79 @@
                 lerp(hash(i, j + 1, 61), hash(i + 1, j + 1, 61), fx), fy);
   }
 
+  // Small, flat crests on the upper cloud sheet. Their eyes use the fog's pixel patterns.
+  // Bake them once so a changing scan can fade each crest at its geographic position.
+  function cirrusCrest(kind) {
+    const tile = document.createElement('canvas');
+    tile.width = 56; tile.height = 16;
+    const pen = tile.getContext('2d');
+    // A pair of overlapping lobes dissolves into narrow ribbons at both ends.
+    const lobes = [
+      [[19,8,9,3.6],[28,6.5,8,5],[36,8,8,3.4]],
+      [[19,8,8,4.5],[27,7,9,4],[37,7,7,2.7]],
+      [[16,9,8,3],[26,6.5,8,5],[34,7,8,4]],
+    ][kind];
+    for (let x = 0; x < tile.width; x++) {
+      let top = 16, bottom = 0;
+      for (const [cx,cy,rx,ry] of lobes) {
+        const dx = (x-cx)/rx;
+        if (Math.abs(dx) >= 1) continue;
+        const extent = ry * Math.sqrt(1-dx*dx);
+        top = Math.min(top, Math.round(cy-extent));
+        bottom = Math.max(bottom, Math.round(cy+extent));
+      }
+      if (bottom > top) {
+        pen.fillStyle = 'rgba(227,237,249,.53)';
+        pen.fillRect(x,top,1,bottom-top);
+        pen.fillStyle = 'rgba(255,255,255,.62)';
+        pen.fillRect(x,top,1,1);
+        pen.fillStyle = 'rgba(184,202,225,.42)';
+        pen.fillRect(x,bottom,1,1);
+      }
+      const ribbon = Math.round(11 - x*0.11 + 1.4*Math.sin(x/8 + kind));
+      if (x < 15 || x > 38) {
+        pen.fillStyle = 'rgba(231,241,253,.38)';
+        pen.fillRect(x,ribbon,1,x > 4 && x < 49 ? 2 : 1);
+      }
+      if (x > 3 && x < 22) {
+        pen.fillStyle = 'rgba(208,226,243,.31)';
+        pen.fillRect(x,ribbon+3,1,1);
+      }
+    }
+    const face = FACES[1][kind];
+    for (let y = 0; y < face.length; y++) for (let x = 0; x < face[y].length; x++) {
+      const pixel = face[y][x];
+      if (pixel === '.') continue;
+      pen.fillStyle = pixel === 'c' ? 'rgba(224,154,171,.85)' : 'rgba(77,89,118,.92)';
+      pen.fillRect(24+x,6+y,1,1);
+    }
+    return tile;
+  }
+  const crests = [0,1,2].map(cirrusCrest);
+  let cloudCrests = [];
+
+  function placeCloudCrests(field) {
+    const visible = [];
+    for (let j = 6; j < NC-6; j += 17) for (let i = 6; i < NC-6; i += 17) {
+      if (hash(i,j,87) < 0.21) continue;
+      const u = clamp(i + (hash(i,j,83)-0.5)*15, 5, NC-5);
+      const v = clamp(j + (hash(i,j,84)-0.5)*15, 5, NC-5);
+      // The whole crest must sit in the observed sheet, including its tapered ends.
+      const cover = Math.min(sampleGrid(field,u,v), sampleGrid(field,u-2.5,v+2.5), sampleGrid(field,u+2.5,v-2.5));
+      const alpha = smooth(0.06,0.28,cover) * (0.44 + 0.56*smooth(0.25,0.8,cover));
+      if (alpha > 0) visible.push({x: Math.round(4*(u-v)), y: Math.round(2*(u+v)),
+        tile: crests[Math.floor(hash(i,j,85)*3)], alpha, width: 39 + Math.round(22*hash(i,j,86))});
+    }
+    return visible;
+  }
+
   // Build the cloud sheet in geographic coordinates when a new weather grid arrives.
   // Opacity follows the classified cloud field, including thin cirrus below the "cloudy" threshold.
   // Where infrared is available, colder tops brighten the sheet even where that field saturates.
   function updateCloudLayer(w) {
     hasCloudLayer = w.cloud.some(value => value > 0);
     if (!hasCloudLayer) return;
+    cloudCrests = placeCloudCrests(w.cloud);
     const pixels = cloudCtx.createImageData(SG, SG);
     const ir = w.raw && w.raw.T13;
     for (let j = 0; j < SG; j++) for (let i = 0; i < SG; i++) {
@@ -551,6 +618,13 @@
     projectCloudPlane();
     ctx.globalAlpha = lerp(0.53, 0.83, g.day) * lerp(1, 0.68, smooth(3, 14, cam.z));
     ctx.drawImage(cloudLayer, 0, 0);
+    const light = ctx.globalAlpha;
+    ctx.setTransform(S, 0, 0, S, OX1*S-ax0, (TOP1-ALT)*S-ay0);
+    ctx.imageSmoothingEnabled = false;
+    for (const {x,y,tile,alpha,width} of cloudCrests) {
+      ctx.globalAlpha = light * alpha * 0.86;
+      ctx.drawImage(tile, x - (width >> 1), y-8, width, 16);
+    }
     ctx.restore();
   }
   function drawRain(out, g, t) {

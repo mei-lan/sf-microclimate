@@ -84,6 +84,10 @@ class RemoteFile(io.RawIOBase):
         buf[:len(data)] = data
         return len(data)
 
+class OutsideMap(ValueError):
+    """This scan does not cover the entire map."""
+
+
 def satellite_band(key, size, channel):
     # Native GOES fixed-grid coordinates at the centers of the SF display pixels.
     fobj = RemoteFile(GOES + key, size)
@@ -103,6 +107,8 @@ def satellite_band(key, size, channel):
         x, y = (np.rint((v - f[k].attrs['add_offset'].item()) /
                         f[k].attrs['scale_factor'].item()).astype(int) for k,v in zip('xy', angles))
         d = f['CMI']
+        if x.min() < 0 or y.min() < 0 or x.max() >= d.shape[1] or y.max() >= d.shape[0]:
+            raise OutsideMap(key)
         cropped = d[y.min():y.max()+1,x.min():x.max()+1][y-y.min(),x-x.min()]
         if np.any(cropped == d.attrs['_FillValue'].item()):
             raise ValueError('Missing CMI samples')

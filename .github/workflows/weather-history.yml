@@ -26,12 +26,21 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install "numpy>=1.26,<3" "pillow>=10,<14" "h5py>=3.10,<4"
-      - run: python archive/build.py data/coast-5min.json
+      - id: regional
+        continue-on-error: true
+        run: python archive/build.py data/coast-5min.json
+      - id: rapid
+        continue-on-error: true
+        run: python archive/rapid.py data/rapid data/coast-5min.json
       - name: Publish updated observation window
         working-directory: data
         run: |
-          git add coast-5min.json
+          if [ "${{ steps.regional.outcome }}" = success ]; then git add -- coast-5min.json; fi
+          if [ "${{ steps.rapid.outcome }}" = success ]; then git add --all -- rapid/; fi
           if ! git diff --cached --quiet; then
             git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Refresh SF observation window"
             git push origin HEAD:weather-history
           fi
+      - name: Check both archive sources
+        if: steps.regional.outcome == 'failure' || steps.rapid.outcome == 'failure'
+        run: exit 1

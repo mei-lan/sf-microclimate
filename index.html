@@ -33,7 +33,9 @@
   #historyStatus { min-height: 1.35em; }
   #zoom { position: fixed; right: 10px; bottom: 54px; display: grid; grid-template-columns: repeat(2, 44px); }
   #zoom button { height: 40px; font: bold 20px monospace; border: 0; background: transparent; color: inherit; cursor: pointer; }
-  #transport { display: grid; grid-template-columns: 62px minmax(0,1fr) 56px; align-items: center; gap: 8px; }
+  #transport { display: grid; grid-template-columns: 54px minmax(0,1fr) 54px 51px; align-items: center; gap: 8px; }
+  #speed { width: 100%; height: 30px; color: var(--ink); background: var(--card); border: 1px solid var(--soft); border-radius: 5px; font: inherit; cursor: pointer; }
+  #speed option { color: #1d2a3a; background: white; }
   #transport input { min-width: 0; width: 100%; margin: 0; accent-color: #789ac2; cursor: pointer; }
   #transport button { font: inherit; color: var(--ink); border: 1px solid var(--soft);
     border-radius: 5px; background: transparent; padding: 5px 8px; cursor: pointer; }
@@ -81,6 +83,7 @@
   <section id="timeline" aria-label="24-hour weather history">
     <div id="transport"><button type="button" id="play" disabled>Play</button>
       <input id="scrub" type="range" aria-label="Observation time" min="0" max="0" value="0" disabled>
+      <select id="speed" aria-label="Playback speed" title="Playback speed"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="24">24×</option></select>
       <button type="button" id="goLive" aria-pressed="true">Live</button></div>
     <div class="timeMeta"><p id="historyStatus">Last 24 h · loading observations…</p>
     <details id="files" hidden><summary>Source files</summary><div id="fileLinks"></div></details></div>
@@ -104,10 +107,10 @@
 <script src="luts.js?v=239ae9556677"></script>
 <script src="replay.js?v=239ae9556677"></script>
 <script src="replay-rain.js?v=239ae9556677"></script>
-<script src="weather.js?v=239ae9556677"></script>
+<script src="weather.js?v=b8d5b7a90cec"></script>
 <script src="transit.js?v=239ae9556677"></script>
 <script src="routes.js?v=239ae9556677"></script>
-<script src="render.js?v=239ae9556677"></script>
-<script src="app.js?v=239ae9556677"></script>
+<script src="render.js?v=c9fd3447fc57"></script>
+<script src="app.js?v=88f0f6f5ef0e"></script>
 </body>
 </html>

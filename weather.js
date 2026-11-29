@@ -533,12 +533,16 @@
       const y = clamp(Math.floor((M.N - lat) / (M.N - M.S) * im.height), 0, im.height-1);
       return d[(y*im.width+x)*4+band];
     };
-    const echo = Float32Array.from(atob(entry.echo), c => c.charCodeAt(0) ? (c.charCodeAt(0)-65)/2 : NO_ECHO);
-    const radar = mrmsGrid(M, echo, -12263, 3789, 29, 24, new Date(entry.radar));
+    let radar = {};
+    if (entry.echo && entry.radar) {
+      const echo = Float32Array.from(atob(entry.echo), c => c.charCodeAt(0) ? (c.charCodeAt(0)-65)/2 : NO_ECHO);
+      radar = mrmsGrid(M, echo, -12263, 3789, 29, 24, new Date(entry.radar));
+    }
     const w = weatherFrame((a,b) => (sample(a,b,0)/255)**2, (a,b) => kelvin(sample(a,b,1)),
       (a,b) => kelvin(sample(a,b,2)), radar, new Date(entry.sat),
       entry.station ? entry.station.c + 273.15 : null, new Date(entry.slot), false);
     w.archived = true;
+    w.sector = entry.sector || 'conus';
     w.station = entry.station;
     return w;
   }
