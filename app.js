@@ -27,7 +27,21 @@
   const fixed = params.get('at');            // e.g. ?at=2026-07-04T07:30 (local) for testing the light
   const still = params.get('still');         // freeze the animation clock (screenshots)
 
+  /* Temporary light tester: the slider swaps the time of day (San Francisco time) but keeps the date and the weather. */
+  let hourOverride = params.get('hour') != null ? Number(params.get('hour')) : null;
+  function atSFHour(d, hour) {
+    const sf = new Date(d.toLocaleString('en-US', { timeZone: 'America/Los_Angeles' }));
+    const shift = d.getTime() - sf.getTime();          // how far the viewer's clock is from San Francisco's
+    sf.setHours(0, 0, 0, 0);
+    return new Date(sf.getTime() + hour * 3600e3 + shift);
+  }
+  const hourText = h => { const m = Math.round(h * 60) % 1440, hh = Math.floor(m / 60), mm = m % 60;
+    return (hh % 12 || 12) + ':' + String(mm).padStart(2, '0') + (hh < 12 ? ' AM' : ' PM'); };
   function clock() {
+    const d = realClock();
+    return hourOverride == null ? d : atSFHour(d, hourOverride);
+  }
+  function realClock() {
     if (fixed) return new Date(fixed);
     if (scene === 'replay' && window.SFREPLAY) return new Date(window.SFREPLAY.when);
     if (scene === 'rainreplay' && window.SFREPLAY_RAIN) return new Date(window.SFREPLAY_RAIN.when);
@@ -66,11 +80,12 @@
   }
 
   function label(w) {
-    const d = clock(), sf = { timeZone: 'America/Los_Angeles' };
+    const d = realClock(), sf = { timeZone: 'America/Los_Angeles' };
     $('now').textContent = w.replay
       ? 'Replay · ' + d.toLocaleDateString('en-GB', { ...sf, day: 'numeric', month: 'long', year: 'numeric' })
         + ', ' + d.toLocaleTimeString([], { ...sf, hour: 'numeric', minute: '2-digit' }) + (w.radarOnly ? ' · real radar data' : ' · real satellite data')
       : w.live ? d.toLocaleDateString([], { weekday: 'long' }) + ' ' + fmt(d) : 'Demo · made-up weather · ' + fmt(d);
+    if (hourOverride != null) $('now').textContent = (w.live ? 'Live weather' : w.replay ? 'Replay weather' : 'Demo weather') + ' · light set to ' + hourText(hourOverride);
     $('summary').innerHTML = describe();
     listHoods();
     const parts = [], now = new Date();
@@ -240,6 +255,7 @@
     });
   }
   window.addEventListener('keydown', ev => {
+    if (ev.target && ev.target.tagName === 'INPUT') return;
     const step = 40 * (window.devicePixelRatio || 1) / R.cam.z, k = ev.key;
     lastInput = performance.now();
     if (k === '+' || k === '=') R.zoomAt(stage.clientWidth / 2, stage.clientHeight / 2, 1.5);
@@ -276,6 +292,17 @@
     R.setView(288 + (u - v) * 4, 40 + (u + v) * 2 - 6, z);
     lastInput = performance.now();
   }
+  function syncHour() {
+    const now = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Los_Angeles' }));
+    $('hour').value = hourOverride == null ? now.getHours() + now.getMinutes() / 60 : hourOverride;
+    $('hourOut').textContent = hourOverride == null ? 'now' : hourText(hourOverride);
+    $('hourNow').style.visibility = hourOverride == null ? 'hidden' : '';
+    lastInput = performance.now();
+    if (current) label(current);
+  }
+  $('hour').addEventListener('input', () => { hourOverride = Number($('hour').value); syncHour(); });
+  $('hourNow').addEventListener('click', () => { hourOverride = null; syncHour(); });
+  syncHour();
   $('hoodsBtn').addEventListener('click', () => $('hoods').classList.toggle('open'));
   $('creditsBtn').addEventListener('click', () => $('credits').classList.toggle('open'));
   $('routesBtn').addEventListener('click', () => {
