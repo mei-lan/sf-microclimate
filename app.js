@@ -27,7 +27,7 @@
   const fixed = params.get('at');            // e.g. ?at=2026-07-04T07:30 (local) for testing the light
   const still = params.get('still');         // freeze the animation clock (screenshots)
 
-  /* Temporary light tester: the slider swaps the time of day (San Francisco time) but keeps the date and the weather. */
+  /* For testing the light: ?hour=7.5 swaps the time of day (San Francisco time) but keeps the date and the weather. */
   let hourOverride = params.get('hour') != null ? Number(params.get('hour')) : null;
   function atSFHour(d, hour) {
     const sf = new Date(d.toLocaleString('en-US', { timeZone: 'America/Los_Angeles' }));
@@ -71,14 +71,6 @@
     }).join(' · ') + '.';
   }
 
-  function listHoods() {
-    const names = HOODS.map(h => h[0]).sort();
-    $('hoods').innerHTML = names.map(n => {
-      const h = HOODS.find(q => q[0] === n), c = R.conditionAt(h[1], h[2], elev);
-      return `<li data-n="${n}"><i class="${c}"></i>${n}<span>${WORD[c].toLowerCase()}</span></li>`;
-    }).join('');
-  }
-
   function label(w) {
     const d = realClock(), sf = { timeZone: 'America/Los_Angeles' };
     $('now').textContent = w.replay
@@ -87,7 +79,6 @@
       : w.live ? d.toLocaleDateString([], { weekday: 'long' }) + ' ' + fmt(d) : 'Demo · made-up weather · ' + fmt(d);
     if (hourOverride != null) $('now').textContent = (w.live ? 'Live weather' : w.replay ? 'Replay weather' : 'Demo weather') + ' · light set to ' + hourText(hourOverride);
     $('summary').innerHTML = describe();
-    listHoods();
     const parts = [], now = new Date();
     if (w.live) {
       if (w.tSat) parts.push('Satellite ' + fmt(w.tSat));
@@ -98,7 +89,6 @@
     else if (ts && ts.error) parts.push('transit feed down');
     $('src').textContent = parts.join(' · ') || ' ';
     $('src').style.display = parts.length ? '' : 'none';
-    for (const l of document.querySelectorAll('#scenes a')) l.classList.toggle('on', l.dataset.s === scene);
   }
 
   /* A stored real radar frame. Radar says nothing about cloud, so the sky is simply drawn overcast. */
@@ -158,33 +148,6 @@
     }
   }
 
-  // ---- little sun and moon in the corner -----------------------------------------------------
-  const SUN = [".......y.......", ".......y.......", "..y.........y..", "...y.YYYYY.y...", "....YYYYYYY....", "...YYYYYYYYY...",
-    "...YYeYYYeYY...", "yy.YYYYYYYYY.yy", "...YcYYmYYcY...", "...YYYmmmYYY...", "....YYYYYYY....", "...y.YYYYY.y...",
-    "..y.........y..", ".......y.......", ".......y......."];
-  const MOON = ["...............", "....mmmmm......", "...mmmmm.......", "..mmmmm........", "..mmmm.........", ".mmemm.........",
-    ".mmmmm.....s...", ".mmcmm.........", ".mmmmmm........", "..mmmmmm.......", "..mmmmmmmm.mm..", "...mmmmmmmmm...",
-    "....mmmmmmm....", "...............", "..............."];
-  const CLOUD = ["...............", "...............", "......WWWW.....", "....WWWWWWW....", "...WWWWWWWWWW..", ".WWWWWWWWWWWWW.",
-    "WWWeWWWWWeWWWWW", "WWWWWWWWWWWWWWW", "WWcWWWmmWWWcWWW", ".LLLLLLLLLLLLL.", "..LLLLLLLLLLL..", "...............",
-    "...............", "...............", "..............."];
-  function drawSky(info) {
-    const c = $('sky').getContext('2d'), e = info.sun.elev;
-    const rows = info.overcast > 0.6 || info.fog > 0.5 ? CLOUD : e > -3 ? SUN : MOON;     // what most of the city is under
-    const warm = e < 10 ? 1 - Math.max(0, e) / 10 : 0;
-    const pal = { Y: [255, 228 - 56 * warm, 110 - 40 * warm], y: [255, 206 - 60 * warm, 84 - 24 * warm], e: [92, 64, 40],
-                  c: [255, 150, 130], m: [92, 64, 40], s: [255, 255, 255], W: [240, 244, 250], L: [198, 208, 222] };
-    if (rows === MOON) Object.assign(pal, { m: [246, 240, 206], e: [120, 110, 90], c: [240, 190, 170] });
-    if (rows === CLOUD) Object.assign(pal, { m: [90, 100, 124], e: [90, 100, 124], c: [240, 170, 176] });
-    const im = c.createImageData(15, 15);
-    rows.forEach((r, y) => [...r].forEach((ch, x) => {
-      if (ch === '.') return;
-      const p = pal[ch], o = (y * 15 + x) * 4;
-      im.data[o] = p[0]; im.data[o + 1] = p[1]; im.data[o + 2] = p[2]; im.data[o + 3] = 255;
-    }));
-    c.putImageData(im, 0, 0);
-  }
-
   // ---- frame loop ---------------------------------------------------------------------------
   let last = 0, lastInput = 0, lastSkyKey = '';
   function loop(ms) {
@@ -201,7 +164,6 @@
       elev = info.sun.elev;
       document.body.classList.toggle('dark', elev < -3);
       document.body.style.background = `rgb(${info.sky.map(Math.round).join(',')})`;
-      drawSky(info);
       if (current) label(current);
     }
   }
@@ -247,13 +209,6 @@
     R.zoomAt(p[0], p[1], Math.exp(-ev.deltaY * (ev.ctrlKey ? 0.01 : 0.0022)));
   }, { passive: false });
   stage.addEventListener('dblclick', ev => { const p = local(ev); lastInput = performance.now(); R.zoomAt(p[0], p[1], 2); });
-  for (const b of document.querySelectorAll('#zoom button')) {
-    b.addEventListener('click', () => {
-      lastInput = performance.now();
-      const f = Number(b.dataset.z);
-      if (f) R.zoomAt(stage.clientWidth / 2, stage.clientHeight / 2, f); else R.home();
-    });
-  }
   window.addEventListener('keydown', ev => {
     if (ev.target && ev.target.tagName === 'INPUT') return;
     const step = 40 * (window.devicePixelRatio || 1) / R.cam.z, k = ev.key;
@@ -292,40 +247,8 @@
     R.setView(288 + (u - v) * 4, 40 + (u + v) * 2 - 6, z);
     lastInput = performance.now();
   }
-  function syncHour() {
-    const now = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Los_Angeles' }));
-    $('hour').value = hourOverride == null ? now.getHours() + now.getMinutes() / 60 : hourOverride;
-    $('hourOut').textContent = hourOverride == null ? 'now' : hourText(hourOverride);
-    $('hourNow').style.visibility = hourOverride == null ? 'hidden' : '';
-    lastInput = performance.now();
-    if (current) label(current);
-  }
-  $('hour').addEventListener('input', () => { hourOverride = Number($('hour').value); syncHour(); });
-  $('hourNow').addEventListener('click', () => { hourOverride = null; syncHour(); });
-  syncHour();
-  $('hoodsBtn').addEventListener('click', () => $('hoods').classList.toggle('open'));
   $('creditsBtn').addEventListener('click', () => $('credits').classList.toggle('open'));
-  $('routesBtn').addEventListener('click', () => {
-    R.routes.on = !R.routes.on; R.routes.only = null;
-    $('routesBtn').classList.toggle('on', R.routes.on);
-    lastInput = performance.now();
-  });
-  $('hoods').addEventListener('click', ev => {
-    const li = ev.target.closest('li');
-    if (!li) return;
-    const h = HOODS.find(q => q[0] === li.dataset.n);
-    flyTo(h[1], h[2], Math.max(R.cam.z, 16));
-    $('hoods').classList.remove('open');
-  });
-  for (const a of document.querySelectorAll('#scenes a')) {
-    a.href = a.dataset.s ? '?scene=' + a.dataset.s : location.pathname;
-    a.addEventListener('click', ev => {
-      ev.preventDefault();
-      scene = a.dataset.s;
-      history.replaceState(null, '', a.href);
-      refresh();
-    });
-  }
+
 
   R.init().then(async () => {
     R.attach(canvas);
