@@ -163,6 +163,54 @@
     return { fog, cloud, rain };
   }
 
+  // Track the resolved pattern across the SF grid. Positive x is east, positive y south.
+  // Return weather-grid cells per second. A flat or ambiguous match has no direction.
+  function layerDrift(before, now, seconds) {
+    if (!before.some(v => v >= 0.08) || !now.some(v => v >= 0.08)) return null;
+    const radius = Math.min(12, Math.ceil(seconds / 12));
+    const scores = new Map();
+    let best = -1, dx = 0, dy = 0;
+    for (let y = -radius; y <= radius; y++) for (let x = -radius; x <= radius; x++) {
+      let n = 0, a = 0, b = 0, aa = 0, bb = 0, ab = 0;
+      // Use the same interior on every shift so an edge leaving the map cannot improve a match.
+      for (let j = radius; j < WG-radius; j += 2) for (let i = radius; i < WG-radius; i += 2) {
+        const p = before[j*WG+i], q = now[(j+y)*WG+i+x];
+        if (p < 0.03 && q < 0.03) continue;
+        n++; a += p; b += q; aa += p*p; bb += q*q; ab += p*q;
+      }
+      const va = aa-a*a/n, vb = bb-b*b/n;
+      const score = n >= 16 && va > 0.0002*n && vb > 0.0002*n ? (ab-a*b/n)/Math.sqrt(va*vb) : -1;
+      scores.set(y*(2*radius+1)+x, score);
+      if (score > best) { best = score; dx = x; dy = y; }
+    }
+    if (best < 0.68 || Math.abs(dx) === radius || Math.abs(dy) === radius) return null;
+    const at = (x,y) => scores.get(y*(2*radius+1)+x);
+    let runnerUp = -1;
+    for (let y = -radius; y <= radius; y++) for (let x = -radius; x <= radius; x++) {
+      if (Math.hypot(x-dx,y-dy) >= 3) runnerUp = Math.max(runnerUp, at(x,y));
+    }
+    if (best-runnerUp < 0.018) return null;
+    const refine = (lo,hi) => {
+      const curvature = 2*best-lo-hi;
+      return curvature > 0.002 ? clamp((hi-lo)/(2*curvature), -0.5, 0.5) : 0;
+    };
+    const x = dx + refine(at(dx-1,dy),at(dx+1,dy));
+    const y = dy + refine(at(dx,dy-1),at(dx,dy+1));
+    return Math.hypot(x,y) < 0.24 ? null : {x: x/seconds, y: y/seconds};
+  }
+
+  function scanMotion(previous, current) {
+    const seconds = (current.tSat - previous?.tSat) / 1000;
+    if (!(seconds >= 25 && seconds <= 480) || !previous?.raw || !current.raw) return {};
+    // Cloud-top temperature retains structure even when classified coverage fills the map.
+    const tops = w => Float32Array.from(w.cloud, (c,k) =>
+      c * (0.35 + clamp((w.Ts - w.raw.T13[k])/55, 0, 1.4)));
+    return {
+      cloud: layerDrift(tops(previous), tops(current), seconds),
+      fog: layerDrift(previous.fog, current.fog, seconds),
+    };
+  }
+
   function cellLatLon(i, j, fx, fy, b) {
     b = b || M;
     return [b.N - (j + fy) / WG * (b.N - b.S), b.W + (i + fx) / WG * (b.E - b.W)];
@@ -587,5 +635,5 @@
              time: new Date(r.when), tSat: new Date(r.when), tRadar: null, live: false, replay: true };
   }
 
-  window.SFWX = { WG, CFG, RADAR, classify, sun, fetchLive, fetchRadar, archiveFrame, demo, replay, cityReplayGrid, tileXY };
+  window.SFWX = { WG, CFG, RADAR, classify, scanMotion, sun, fetchLive, fetchRadar, archiveFrame, demo, replay, cityReplayGrid, tileXY };
 })();

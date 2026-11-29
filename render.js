@@ -213,8 +213,10 @@
   const deck1 = () => 8 + Math.round(2 * smooth(0.15, 0.7, coverage));     // fog top, level-1 pixels
   function setWeather(w) {
     w = Object.assign({}, w, { fog: soften(despeckle(w.fog, 10)), cloud: despeckle(w.cloud, 12, 0.5, 0.3) });
+    const previous = wx;
     wx = w;
-    updateCloudLayer(w);
+    fogSites = faceSites(w.fog,w.fog,0.37);
+    updateCloudLayer(w,previous);
     let sum = 0, grey = 0;
     anyRain = anyFog = false;
     for (let k = 0; k < WG * WG; k++) {
@@ -378,11 +380,11 @@
         ["...............", ".eeee.....eeee.", "...............", "cc...........cc", "cc....mmm....cc"],
         ["..ee.......ee..", "..ee.......ee..", "...............", "cc...........cc", "cc...mmmmm...cc"]],
   };
-  function drawFog(out, g, t) {
+  function drawFog(out, g) {
     if (!wx || !anyFog) return;
     const OXs = OX1 * S, TOPs = TOP1 * S, halfTW = 4 * S, halfTH = 2 * S;
     const deck = deck1() * S, pal = g.fog, veil = 1;
-    const ox = t * 0.7, oy = t * 0.18, rows = bh + ext;
+    const ox = fogX, oy = -fogY, rows = bh + ext;
     fmask.fill(0); topH.fill(-1);
     // fog density and billow shape change slowly: at the full-size level work them out once per 2 x 2 pixels
     const step = S === 4 ? 2 : 1, cw = Math.ceil(bw / step) + 1;
@@ -441,6 +443,24 @@
     // sleepy faces riding on the biggest billows
     const eye = [pal[3][0] * 0.45, pal[3][1] * 0.47, pal[3][2] * 0.6], cheek = [246, 160, 170];
     const x0p = (ax0 - OXs) / S - ox, y0p = (ay0 - TOPs) / S + oy;
+    const marked = new Set();
+    function paintFace(bx,sy,kind) {
+      const rowsF = FACES[S][kind], fw = rowsF[0].length;
+      if (bx < fw || bx >= bw-fw || sy < 1 || sy >= bh-rowsF.length) return false;
+      for (let r = 0; r < rowsF.length; r++) for (let c = 0; c < fw; c++) {
+        const ch = rowsF[r][c];
+        if (ch === '.') continue;
+        const i = (sy+r)*bw+bx-(fw>>1)+c;
+        if (!fmask[i]) return false;
+      }
+      for (let r = 0; r < rowsF.length; r++) for (let c = 0; c < fw; c++) {
+        const ch = rowsF[r][c];
+        if (ch === '.') continue;
+        const col = ch === 'c' ? cheek : eye, o = ((sy+r)*bw+bx-(fw>>1)+c)*4;
+        out[o] = col[0]; out[o+1] = col[1]; out[o+2] = col[2];
+      }
+      return true;
+    }
     for (let ry = Math.floor(y0p / PH) - 1; ry <= Math.ceil((y0p + rows / S) / PH); ry++) {
       for (let rx = Math.floor(x0p / PW) - 1; rx <= Math.ceil((x0p + bw / S) / PW) + 1; rx++) {
         for (const [fx, fy, kind] of faces) {
@@ -451,122 +471,172 @@
           if (raw < 0 || !(raw & 0x4000) || (raw & 0x2000)) continue;
           const T = raw & 0xfff, sy = by - T;
           const u = ((X - OXs) / halfTW + gl / halfTH) / 2, v = (gl / halfTH - (X - OXs) / halfTW) / 2;
-          if (sy < 1 || sy >= bh - rowsF.length || sampleGrid(wx.fog, u, v) < 0.8) continue;
-          for (let r = 0; r < rowsF.length; r++) for (let c = 0; c < fw; c++) {
-            const ch = rowsF[r][c];
-            if (ch === '.') continue;
-            const col = ch === 'c' ? cheek : eye, o = ((sy + r) * bw + bx - (fw >> 1) + c) * 4;
-            out[o] = col[0]; out[o + 1] = col[1]; out[o + 2] = col[2];
+          if (sampleGrid(wx.fog,u,v) >= 0.8 && paintFace(bx,sy,kind)) {
+            marked.add(fogSites.labels[Math.floor(v*WG/NC)*WG+Math.floor(u*WG/NC)]);
           }
         }
       }
     }
+    // Give a small visible fog bank a face even if it missed the billow lattice.
+    for (const face of fogSites.sites) {
+      if (marked.has(face.id)) continue;
+      const [x,y] = groundXY(face.u,face.v);
+      const bx = Math.round(x*S)-ax0, by = Math.round(y*S)-ay0;
+      if (bx < 0 || bx >= bw || by < 0 || by >= rows) continue;
+      const raw = topH[by*bw+bx];
+      if (raw >= 0) paintFace(bx,by-(raw & 0xfff),1);
+    }
   }
 
   // ---- clouds and rain ----------------------------------------------------------------------------------------
-  const ALT = 28;                   // display height above the ground, in level-1 pixels
+  // Find a face site inside each connected cloud. On a broad sheet, a separate
+  // cold or dense lobe can carry another face. All coordinates come from the scan.
+  function faceSites(field, depth, threshold) {
+    const labels = new Int16Array(field.length), sites = [];
+    let id = 0;
+    for (let k = 0; k < field.length; k++) {
+      if (field[k] < threshold || labels[k]) continue;
+      const cells = [k]; labels[k] = ++id;
+      let cx = 0, cy = 0, weight = 0;
+      for (let n = 0; n < cells.length; n++) {
+        const p = cells[n], x = p%WG, y = Math.floor(p/WG);
+        cx += x*depth[p]; cy += y*depth[p]; weight += depth[p];
+        for (const q of [x ? p-1 : -1, x+1<WG ? p+1 : -1, p-WG, p+WG]) {
+          if (q < 0 || q >= field.length || labels[q] || field[q] < threshold) continue;
+          labels[q] = id; cells.push(q);
+        }
+      }
+      cx /= weight; cy /= weight;
+      const candidates = [];
+      for (const p of cells) {
+        const x = p%WG, y = Math.floor(p/WG);
+        const u = (x+0.5)*NC/WG, v = (y+0.5)*NC/WG;
+        // Require room for the eyes and cheeks at the projected height.
+        if (x === 0 || y === 0 || x === WG-1 || y === WG-1 ||
+            Math.min(sampleGrid(field,u-0.8,v+0.8),sampleGrid(field,u+0.8,v-0.8)) < threshold) continue;
+        const local = (depth[p-1]+depth[p+1]+depth[p-WG]+depth[p+WG]+4*depth[p])/8;
+        candidates.push({u,v,p,id,local, score: local - 0.012*Math.hypot(x-cx,y-cy)});
+      }
+      if (!candidates.length) continue;
+      candidates.sort((a,b) => b.score-a.score);
+      const primary = candidates[0]; sites.push(primary);
+      if (depth === field || cells.length < 120) continue;
+      const chosen = [primary];
+      for (const peak of candidates) {
+        if (chosen.length >= Math.min(5, Math.ceil(cells.length/280))) break;
+        if (chosen.some(f => Math.hypot(peak.u-f.u,peak.v-f.v) < NC*0.23)) continue;
+        // Additional faces belong to actual peaks, including weak, thin-cloud peaks.
+        const {u,v,local} = peak;
+        const surround = [[-5,0],[5,0],[0,-5],[0,5]].map(([dx,dy]) => sampleGrid(depth,u+dx,v+dy));
+        if (local < Math.max(...surround) || local < surround.reduce((a,b)=>a+b)/4+0.025) continue;
+        chosen.push(peak); sites.push(peak);
+      }
+    }
+    return {labels, sites};
+  }
+
+  const ALT = 28;
   const cloudLayer = document.createElement('canvas');
-  cloudLayer.width = cloudLayer.height = SG;
+  cloudLayer.width = cloudLayer.height = NC;
   const cloudCtx = cloudLayer.getContext('2d');
-  let hasCloudLayer = false;
+  const cloudPixels = cloudCtx.createImageData(NC, NC);
+  const cloudCover = new Float32Array(NC*NC);
+  let cloudCold = null, activeStamp = null, sheetAge = 0;
+  let hasCloudLayer = false, sheetFaces = [], shadeTick = -1;
+  let fogSites = {labels: [], sites: []};
+  let lastArtTime = null, cloudU = 0, cloudV = 0, fogX = 0, fogY = 0;
 
   function cloudTexture(u, v) {
-    // Stretch the grain along the sheet. It changes the light on the cloud, never its footprint.
-    const x = (u + 0.35 * v) / 12, y = (v - 0.35 * u) / 2.6;
+    const x = (u + 0.35*v)/12, y = (v - 0.35*u)/2.6;
     const i = Math.floor(x), j = Math.floor(y);
-    const fx = smooth(0, 1, x - i), fy = smooth(0, 1, y - j);
-    return lerp(lerp(hash(i, j, 61), hash(i + 1, j, 61), fx),
-                lerp(hash(i, j + 1, 61), hash(i + 1, j + 1, 61), fx), fy);
+    const fx = smooth(0,1,x-i), fy = smooth(0,1,y-j);
+    return lerp(lerp(hash(i,j,61),hash(i+1,j,61),fx),lerp(hash(i,j+1,61),hash(i+1,j+1,61),fx),fy);
   }
 
-  // Small, flat crests on the upper cloud sheet. Their eyes use the fog's pixel patterns.
-  // Bake them once so a changing scan can fade each crest at its geographic position.
-  function cirrusCrest(kind) {
-    const tile = document.createElement('canvas');
-    tile.width = 56; tile.height = 16;
-    const pen = tile.getContext('2d');
-    // A pair of overlapping lobes dissolves into narrow ribbons at both ends.
-    const lobes = [
-      [[19,8,9,3.6],[28,6.5,8,5],[36,8,8,3.4]],
-      [[19,8,8,4.5],[27,7,9,4],[37,7,7,2.7]],
-      [[16,9,8,3],[26,6.5,8,5],[34,7,8,4]],
-    ][kind];
-    for (let x = 0; x < tile.width; x++) {
-      let top = 16, bottom = 0;
-      for (const [cx,cy,rx,ry] of lobes) {
-        const dx = (x-cx)/rx;
-        if (Math.abs(dx) >= 1) continue;
-        const extent = ry * Math.sqrt(1-dx*dx);
-        top = Math.min(top, Math.round(cy-extent));
-        bottom = Math.max(bottom, Math.round(cy+extent));
-      }
-      if (bottom > top) {
-        pen.fillStyle = 'rgba(227,237,249,.53)';
-        pen.fillRect(x,top,1,bottom-top);
-        pen.fillStyle = 'rgba(255,255,255,.62)';
-        pen.fillRect(x,top,1,1);
-        pen.fillStyle = 'rgba(184,202,225,.42)';
-        pen.fillRect(x,bottom,1,1);
-      }
-      const ribbon = Math.round(11 - x*0.11 + 1.4*Math.sin(x/8 + kind));
-      if (x < 15 || x > 38) {
-        pen.fillStyle = 'rgba(231,241,253,.38)';
-        pen.fillRect(x,ribbon,1,x > 4 && x < 49 ? 2 : 1);
-      }
-      if (x > 3 && x < 22) {
-        pen.fillStyle = 'rgba(208,226,243,.31)';
-        pen.fillRect(x,ribbon+3,1,1);
-      }
-    }
-    const face = FACES[1][kind];
-    for (let y = 0; y < face.length; y++) for (let x = 0; x < face[y].length; x++) {
-      const pixel = face[y][x];
-      if (pixel === '.') continue;
-      pen.fillStyle = pixel === 'c' ? 'rgba(224,154,171,.85)' : 'rgba(77,89,118,.92)';
-      pen.fillRect(24+x,6+y,1,1);
-    }
-    return tile;
-  }
-  const crests = [0,1,2].map(cirrusCrest);
-  let cloudCrests = [];
-
-  function placeCloudCrests(field) {
-    const visible = [];
-    for (let j = 6; j < NC-6; j += 17) for (let i = 6; i < NC-6; i += 17) {
-      if (hash(i,j,87) < 0.21) continue;
-      const u = clamp(i + (hash(i,j,83)-0.5)*15, 5, NC-5);
-      const v = clamp(j + (hash(i,j,84)-0.5)*15, 5, NC-5);
-      // The whole crest must sit in the observed sheet, including its tapered ends.
-      const cover = Math.min(sampleGrid(field,u,v), sampleGrid(field,u-2.5,v+2.5), sampleGrid(field,u+2.5,v-2.5));
-      const alpha = smooth(0.06,0.28,cover) * (0.44 + 0.56*smooth(0.25,0.8,cover));
-      if (alpha > 0) visible.push({x: Math.round(4*(u-v)), y: Math.round(2*(u+v)),
-        tile: crests[Math.floor(hash(i,j,85)*3)], alpha, width: 39 + Math.round(22*hash(i,j,86))});
-    }
-    return visible;
-  }
-
-  // Build the cloud sheet in geographic coordinates when a new weather grid arrives.
-  // Opacity follows the classified cloud field, including thin cirrus below the "cloudy" threshold.
-  // Where infrared is available, colder tops brighten the sheet even where that field saturates.
-  function updateCloudLayer(w) {
+  const savedFaces = new WeakMap();
+  function updateCloudLayer(w,previous) {
     hasCloudLayer = w.cloud.some(value => value > 0);
-    if (!hasCloudLayer) return;
-    cloudCrests = placeCloudCrests(w.cloud);
-    const pixels = cloudCtx.createImageData(SG, SG);
-    const ir = w.raw && w.raw.T13;
-    for (let j = 0; j < SG; j++) for (let i = 0; i < SG; i++) {
-      const u = (i + 0.5) * NC / SG, v = (j + 0.5) * NC / SG;
-      const cloud = sampleGrid(w.cloud, u, v);
-      const cold = ir ? smooth(12, 58, w.Ts - sampleGrid(ir, u, v)) : cloud;
-      const edge = Math.min(i + 0.5, j + 0.5, SG - i - 0.5, SG - j - 0.5);
-      const grain = cloudTexture(u, v);
-      const k = (j * SG + i) * 4;
-      pixels.data[k]     = 172 + 72 * cold;
-      pixels.data[k + 1] = 184 + 64 * cold;
-      pixels.data[k + 2] = 204 + 48 * cold;
-      pixels.data[k + 3] = 255 * cloud * (0.32 + 0.42 * cold + 0.20 * grain) * smooth(0, 5 + 3 * grain, edge);
+    if (!hasCloudLayer) { sheetFaces = []; return; }
+    cloudCold = w.raw ? Float32Array.from(w.raw.T13, t => smooth(12,58,w.Ts-t)) : w.cloud;
+    const depth = Float32Array.from(w.cloud, (v,k) => v*(0.5+cloudCold[k]));
+    const key = w.raw?.T13 || w.cloud;
+    const cached = savedFaces.get(key);
+    if (cached) sheetFaces = cached;
+    else {
+      const {sites,labels} = faceSites(w.cloud,depth,0.085);
+      const dt = (w.tSat - previous?.tSat)/1000;
+      const drift = dt > 0 ? w.motion?.cloud : previous?.motion?.cloud;
+      if (drift && Math.abs(dt) <= 310) {
+        // Follow the old faces into the same observed patch. Start a fresh face
+        // when patches split, merge, disappear, or a tracked point leaves its lobe.
+        const old = sheetFaces.map(f => ({u:f.u+drift.x*dt*NC/WG,v:f.v+drift.y*dt*NC/WG}));
+        for (const site of sites) {
+          let nearest = -1, distance = NC*0.20;
+          for (let i = 0; i < old.length; i++) {
+            const {u,v} = old[i], x = Math.floor(u*WG/NC), y = Math.floor(v*WG/NC);
+            if (x<1 || x>=WG-1 || y<1 || y>=WG-1 || labels[y*WG+x] !== site.id) continue;
+            if (Math.min(sampleGrid(w.cloud,u-0.8,v+0.8),sampleGrid(w.cloud,u+0.8,v-0.8)) < 0.085) continue;
+            const d = Math.hypot(u-site.u,v-site.v);
+            if (d < distance) { distance = d; nearest = i; }
+          }
+          if (nearest >= 0) {
+            const [match] = old.splice(nearest,1);
+            site.u = match.u; site.v = match.v;
+          }
+        }
+      }
+      sheetFaces = sites;
+      savedFaces.set(key,sites);
     }
-    cloudCtx.putImageData(pixels, 0, 0);
+    for (let j = 0; j < NC; j++) for (let i = 0; i < NC; i++) {
+      const k = j*NC+i, edge = Math.min(i+0.5,j+0.5,NC-i-0.5,NC-j-0.5);
+      cloudCover[k] = sampleGrid(w.cloud,i+0.5,j+0.5)*smooth(0,3,edge);
+    }
+    shadeTick = -1;
+  }
+
+  function advanceCloudArt(t) {
+    const dt = lastArtTime === null ? 0 : clamp(t-lastArtTime,0,0.5);
+    lastArtTime = t;
+    // Move the shading within the observed boundaries. Both layers may travel in
+    // different directions. Keep the scale gentle enough to read at street zoom.
+    const stamp = +wx.tSat || +wx.time;
+    if (activeStamp !== stamp) {
+      if (stamp <= activeStamp || stamp-activeStamp > 480000) { cloudU = 0; cloudV = 0; }
+      activeStamp = stamp;
+      sheetAge = 0;
+    }
+    sheetAge += dt;
+    const motion = wx.motion || {};
+    if (motion.cloud) {
+      cloudU += dt*motion.cloud.x*NC/WG*4;
+      cloudV += dt*motion.cloud.y*NC/WG*4;
+    }
+    if (motion.fog) {
+      const scale = dt*NC/WG*4;
+      fogX += 4*(motion.fog.x-motion.fog.y)*scale;
+      fogY += 2*(motion.fog.x+motion.fog.y)*scale;
+    } else if (!wx.live && !wx.archived) {
+      fogX += dt*0.7; fogY -= dt*0.18;
+    }
+  }
+
+  function shadeCloudLayer(g,du,dv) {
+    const pixels = cloudPixels.data;
+    for (let j = 0; j < NC; j++) for (let i = 0; i < NC; i++) {
+      const k = j*NC+i, cover = cloudCover[k], off = 4*k;
+      if (!cover) { pixels[off+3] = 0; continue; }
+      const u = i+0.5-du, v = j+0.5-dv;
+      const cold = sampleGrid(cloudCold,u,v), density = sampleGrid(wx.cloud,u,v);
+      const grain = cloudTexture(i-cloudU,j-cloudV);
+      const tone = clamp(Math.floor((0.50*cold+0.25*density+0.25*grain)*7)/6, 0, 1);
+      for (let c = 0; c < 3; c++) pixels[off+c] = lerp(g.fog[2][c],g.fog[0][c],tone);
+      const column = clamp(density,cover*0.72,Math.min(1,cover*1.12));
+      const optical = lerp(column,Math.sqrt(column),0.32)*(0.33+0.42*cold+0.22*grain);
+      // Stepped tones on a continuous veil; the faintest observed edges still transmit.
+      pixels[off+3] = 255*lerp(optical,Math.round(optical*18)/18,0.78);
+    }
+    cloudCtx.putImageData(cloudPixels,0,0);
   }
 
   // Trace land/water boundaries from the overview tile's ground metadata once.
@@ -610,20 +680,40 @@
     ctx.restore();
   }
 
-  function drawClouds(g) {
+  function drawClouds(g,t) {
     if (!hasCloudLayer) return;
-    // Project the sheet with the same axes and camera as the ground. Leave enough
-    // transmission at street zoom to follow transit through the overhead cloud.
+    const drift = wx.motion?.cloud;
+    // Carry the measured folds and their faces together inside the current outline.
+    // After one weather cell of travel, wait for a new scan to move the folds farther.
+    let du = 0, dv = 0;
+    if (drift) {
+      const speed = Math.hypot(drift.x,drift.y);
+      const seconds = Math.tanh(sheetAge*4*speed)/speed;
+      du = drift.x*seconds*NC/WG; dv = drift.y*seconds*NC/WG;
+    }
+    const tick = drift ? Math.floor(t*6) : 0;
+    if (tick !== shadeTick) { shadeCloudLayer(g,du,dv); shadeTick = tick; }
     ctx.save();
     projectCloudPlane();
-    ctx.globalAlpha = lerp(0.53, 0.83, g.day) * lerp(1, 0.68, smooth(3, 14, cam.z));
-    ctx.drawImage(cloudLayer, 0, 0);
-    const light = ctx.globalAlpha;
-    ctx.setTransform(S, 0, 0, S, OX1*S-ax0, (TOP1-ALT)*S-ay0);
     ctx.imageSmoothingEnabled = false;
-    for (const {x,y,tile,alpha,width} of cloudCrests) {
-      ctx.globalAlpha = light * alpha * 0.86;
-      ctx.drawImage(tile, x - (width >> 1), y-8, width, 16);
+    const light = lerp(0.57,0.88,g.day)*lerp(1,0.72,smooth(3,14,cam.z));
+    ctx.globalAlpha = light;
+    ctx.drawImage(cloudLayer,0,0,SG,SG);
+    // Only the fog's eyes, cheeks and mouth are painted onto the observed sheet.
+    ctx.setTransform(S,0,0,S,OX1*S-ax0,(TOP1-ALT)*S-ay0);
+    for (const {u,v,local} of sheetFaces) {
+      const rows = FACES[1][local > 0.72 ? 0 : local > 0.35 ? 2 : 1];
+      const room = smooth(0.085,0.23,Math.min(sampleGrid(wx.cloud,u+du-0.8,v+dv+0.8),
+        sampleGrid(wx.cloud,u+du+0.8,v+dv-0.8)));
+      const fx = u+du*room, fy = v+dv*room;
+      const left = Math.round(4*(fx-fy))-3, top = Math.round(2*(fx+fy))-1;
+      ctx.globalAlpha = light*(0.40+0.55*smooth(0.085,0.65,sampleGrid(wx.cloud,u,v)));
+      for (let r = 0; r < rows.length; r++) for (let c = 0; c < rows[r].length; c++) {
+        const ch = rows[r][c];
+        if (ch === '.') continue;
+        ctx.fillStyle = ch === 'c' ? '#e6a1b1' : '#505a73';
+        ctx.fillRect(left+c,top+r,1,1);
+      }
     }
     ctx.restore();
   }
@@ -818,6 +908,7 @@
   function frame(tSec, when, source) {
     if (!wx || !ctx || !L1) return null;
     frameNo++;
+    advanceCloudArt(tSec);
     S = levelFor(cam.z);
     artPx = cam.z / S;                               // device pixels per art pixel
     const w = Math.ceil(vw / artPx) + 2, h = Math.ceil(vh / artPx) + 2;
@@ -829,11 +920,11 @@
       drawScan(source);
     } else {
       drawGround(out, g, tSec);
-      drawFog(out, g, tSec);
+      drawFog(out, g);
       drawRain(out, g, tSec);
       drawVehicles(out, g, Date.now());
       ctx.putImageData(img, 0, 0);
-      drawClouds(g);
+      drawClouds(g,tSec);
     }
     const st = canvas.style;
     st.width = (bw * artPx / dpr) + 'px'; st.height = (bh * artPx / dpr) + 'px';

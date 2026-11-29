@@ -140,6 +140,14 @@
         : scene === 'rainreplay' ? rainReplay()
         : scene === 'night' ? WX.demo('clear', clock())
         : scene ? WX.demo(scene, clock()) : await WX.fetchLive();
+      if (w.live && w.tSat) {
+        if (liveFrame?.motion && +liveFrame.tSat === +w.tSat) w.motion = liveFrame.motion;
+        else {
+          const age = w.tSat - liveFrame?.tSat;
+          const prev = age >= 25000 && age <= 480000 ? liveFrame : await previousArchivedScan(w).catch(() => null);
+          if (prev) w.motion = WX.scanMotion(prev,w);
+        }
+      }
       liveFrame = w;
       if (!historyOpen || !current) showFrame(w);
     } catch (e) {
@@ -249,7 +257,22 @@
   }, { passive: false });
   stage.addEventListener('dblclick', ev => { const p = local(ev); lastInput = performance.now(); R.zoomAt(p[0], p[1], 2); });
   window.addEventListener('keydown', ev => {
-    if (ev.target?.matches('input, select')) return;
+    if (ev.defaultPrevented || ev.altKey || ev.ctrlKey || ev.metaKey ||
+        ev.target?.isContentEditable || ev.target?.matches('textarea, input:not(#scrub)')) return;
+    const speedSelect = ev.target === $('speed');
+    if (speedSelect && CSS.supports('selector(select:open)') && ev.target.matches(':open')) return;
+    if (!scene && frames.length && !ev.shiftKey && (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight')) {
+      ev.preventDefault();
+      stopPlayback();
+      const position = historyOpen ? frameIndex : frames.length;
+      const index = Math.max(0, Math.min(frames.length, position + (ev.key === 'ArrowRight' ? 1 : -1)));
+      if (index !== position) {
+        if (index === frames.length) leaveHistory();
+        else selectFrame(index);
+      }
+      return;
+    }
+    if (ev.target === $('scrub') || speedSelect) return;
     const step = 40 * (window.devicePixelRatio || 1) / R.cam.z, k = ev.key;
     lastInput = performance.now();
     if (k === '+' || k === '=') R.zoomAt(stage.clientWidth / 2, stage.clientHeight / 2, 1.5);
@@ -344,6 +367,24 @@
     return {...entry, echo: hour.echoes[entry.mrms]};
   }
 
+  function decodeScan(entry) {
+    if (!decoded.has(entry.sat)) {
+      const pending = WX.archiveFrame(entry).catch(error => { decoded.delete(entry.sat); throw error; });
+      if (decoded.size >= 10) decoded.delete(decoded.keys().next().value);
+      decoded.set(entry.sat, pending);
+    }
+    return decoded.get(entry.sat);
+  }
+
+  async function previousArchivedScan(w) {
+    for (let i = frames.length-1; i >= 0; i--) {
+      const ref = frames[i], age = +w.tSat - Date.parse(ref.sat || ref.slot);
+      if (age > 480000) break;
+      if (age >= 25000) return decodeScan(await observation(ref));
+    }
+    return null;
+  }
+
   function resetPlaybackClock() {
     originScan = frames[frameIndex]?.ms || 0;
     originClock = performance.now();
@@ -377,13 +418,13 @@
     try {
       const entry = await observation(ref);
       if (ticket !== generation) return;
-      let w = decoded.get(entry.sat);
-      if (!w) {
-        w = await WX.archiveFrame(entry);
-        if (ticket !== generation) return;
-        if (decoded.size >= 8) decoded.delete(decoded.keys().next().value);
-        decoded.set(entry.sat, w);
-      }
+      const predecessor = frames[index-1];
+      const [w, previous] = await Promise.all([
+        decodeScan(entry),
+        predecessor ? observation(predecessor).then(decodeScan).catch(() => null) : null,
+      ]);
+      if (ticket !== generation) return;
+      if (!w.motion && previous) w.motion = WX.scanMotion(previous,w);
       showFrame(w);
       last = 0;
       updateFiles(entry);
@@ -448,6 +489,14 @@
       $('scrub').setAttribute('aria-valuetext', 'Live');
       $('scrub').disabled = $('play').disabled = false;
       $('historyStatus').textContent = timelineLabel;
+      const w = liveFrame;
+      if (w?.tSat && !w.motion) {
+        const prev = await previousArchivedScan(w).catch(() => null);
+        if (prev && w === liveFrame && !w.motion) {
+          w.motion = WX.scanMotion(prev,w);
+          if (!historyOpen) showFrame(w);
+        }
+      }
     } catch (error) {
       if (!frames.length) $('historyStatus').textContent = 'History unavailable · retrying';
     } finally {
