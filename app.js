@@ -438,9 +438,11 @@
       }).map(f => ({...f, ms: Date.parse(f.slot)}));
       const merged = [...fine, ...fallback].sort((a,b) => a.ms - b.ms);
       if (!merged.length) throw new Error('No archived scans');
-      const cutoff = merged[merged.length - 1].ms - 24 * 3600000;
-      frames = merged.filter(f => f.ms >= cutoff - 1000);
-      timelineLabel = fine.length ? (fallback.length ? 'Last 24 h · 1–5 min scans' : 'Last 24 h · 1 min scans') : 'Last 24 h · 5 min scans';
+      const endMinute = Math.floor(merged[merged.length - 1].ms / 60000);
+      frames = merged.filter(f => Math.floor(f.ms / 60000) >= endMinute - 1440);
+      const hasRapid = frames.some(f => f.path), hasRegional = frames.some(f => !f.path);
+      const cadence = hasRapid && hasRegional ? '1–5' : hasRapid ? '1' : '5';
+      timelineLabel = 'Last 24 h · ' + cadence + ' min scans';
       $('scrub').max = frames.length;     // the final stop returns to the live feeds
       $('scrub').value = frames.length;
       $('scrub').setAttribute('aria-valuetext', 'Live');
