@@ -155,7 +155,7 @@
     "...............", "...............", "..............."];
   function drawSky(info) {
     const c = $('sky').getContext('2d'), e = info.sun.elev;
-    const rows = info.overcast > 0.6 ? CLOUD : e > -3 ? SUN : MOON;
+    const rows = info.overcast > 0.6 || info.fog > 0.5 ? CLOUD : e > -3 ? SUN : MOON;     // what most of the city is under
     const warm = e < 10 ? 1 - Math.max(0, e) / 10 : 0;
     const pal = { Y: [255, 228 - 56 * warm, 110 - 40 * warm], y: [255, 206 - 60 * warm, 84 - 24 * warm], e: [92, 64, 40],
                   c: [255, 150, 130], m: [92, 64, 40], s: [255, 255, 255], W: [240, 244, 250], L: [198, 208, 222] };
@@ -180,7 +180,7 @@
     const info = R.frame(still ? Number(still) : ms / 1000, clock());
     if (!info) return;
     placeLabels();
-    const key = Math.round(info.sun.elev * 4) + '/' + Math.round(info.overcast * 10);
+    const key = Math.round(info.sun.elev * 4) + '/' + Math.round(info.overcast * 10) + '/' + Math.round(info.fog * 10);
     if (key !== lastSkyKey) {
       lastSkyKey = key;
       elev = info.sun.elev;
@@ -220,7 +220,7 @@
     const p = pts.get(ev.pointerId);
     pts.delete(ev.pointerId); pinch = 0;
     if (!pts.size) stage.classList.remove('drag');
-    if (p && moved < 6) hover(p);                     // a tap: say what is there
+    if (p && moved < 6) hover(p, true);               // a tap: say what is there
   };
   stage.addEventListener('pointerup', up);
   stage.addEventListener('pointercancel', up);
@@ -251,9 +251,11 @@
     else if (k === '0') R.home();
   });
 
-  function hover(p) {
+  function hover(p, tapped) {
     const hit = R.pick(p[0], p[1]), tip = $('tip');
     let text = '';
+    // with routes switched on, tapping a vehicle shows just its line; tapping elsewhere brings them all back
+    if (tapped && R.routes.on) R.routes.only = hit.vehicle ? hit.vehicle.route : null;
     if (hit.vehicle) text = hit.vehicle.title + ' · ' + (KIND[hit.vehicle.kind] || 'transit');
     else if (hit.lat != null) {
       let best = null, bd = 1.3;                 // km
@@ -276,6 +278,11 @@
   }
   $('hoodsBtn').addEventListener('click', () => $('hoods').classList.toggle('open'));
   $('creditsBtn').addEventListener('click', () => $('credits').classList.toggle('open'));
+  $('routesBtn').addEventListener('click', () => {
+    R.routes.on = !R.routes.on; R.routes.only = null;
+    $('routesBtn').classList.toggle('on', R.routes.on);
+    lastInput = performance.now();
+  });
   $('hoods').addEventListener('click', ev => {
     const li = ev.target.closest('li');
     if (!li) return;
@@ -295,6 +302,7 @@
 
   R.init().then(async () => {
     R.attach(canvas);
+    R.setRoutes(window.SFROUTES);
     R.home();
     if (params.get('ll')) {                     // ?ll=37.79,-122.40&z=24 opens on a spot
       const [la, lo] = params.get('ll').split(',').map(Number);

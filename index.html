@@ -12,19 +12,19 @@
   #stage { position: fixed; inset: 0; overflow: hidden; touch-action: none; cursor: grab; }
   #stage.drag { cursor: grabbing; }
   canvas#map { position: absolute; left: 0; top: 0; transform-origin: 0 0; image-rendering: pixelated; image-rendering: crisp-edges; }
-  .card { background: var(--card); border-radius: 6px; backdrop-filter: blur(3px); }
+  .card { background: var(--card); border-radius: 6px; backdrop-filter: blur(3px); box-shadow: 0 0 0 1px rgba(29, 42, 58, .14); }
   header { position: fixed; left: 10px; top: 10px; max-width: min(520px, calc(100vw - 84px)); padding: 8px 12px 9px; }
   h1 { font-size: 15px; letter-spacing: .14em; text-transform: uppercase; margin: 0; }
   #now { margin: 2px 0 0; color: var(--soft); }
   #summary { margin: 5px 0 0; font-size: 14px; }
   #summary b { font-weight: 700; }
   #sky { position: fixed; right: 12px; top: 10px; width: 45px; height: 45px; padding: 4px; margin-right: -8px; image-rendering: pixelated;
-         background: var(--card); border-radius: 6px; }
+         background: var(--card); border-radius: 6px; box-shadow: 0 0 0 1px rgba(29, 42, 58, .14); }
   #zoom { position: fixed; right: 12px; top: 76px; display: flex; flex-direction: column; gap: 6px; }
   #zoom button { width: 38px; height: 38px; border: 0; font: 700 18px/1 ui-monospace, monospace; color: var(--ink); cursor: pointer; }
   #labels span { position: absolute; transform: translate(-50%, -50%); pointer-events: none; font-size: 10px; line-height: 14px;
                  letter-spacing: .08em; text-transform: uppercase; padding: 0 4px; border-radius: 2px; color: var(--ink);
-                 background: var(--card); white-space: nowrap; }
+                 background: var(--card); white-space: nowrap; box-shadow: 0 0 0 1px rgba(29, 42, 58, .14); }
   #tip { position: absolute; pointer-events: none; background: var(--ink); color: #eaf6fb; padding: 3px 7px; border-radius: 3px;
          line-height: 1.3; white-space: nowrap; transform: translate(-50%, -170%); display: none; }
   body.dark #tip { color: #10162f; }
@@ -36,7 +36,7 @@
   footer a, footer button { color: inherit; text-decoration: none; border: 0; background: none; font: inherit; cursor: pointer;
            border-bottom: 1px dotted currentColor; margin-left: 6px; white-space: nowrap; padding: 0; }
   footer a:first-child { margin-left: 0; }
-  footer a.on { border-bottom-style: solid; font-weight: 700; }
+  footer a.on, footer button.on { border-bottom-style: solid; font-weight: 700; }
   footer i { font-style: normal; margin-left: 10px; color: var(--soft); }
   #hoods { position: fixed; left: 10px; bottom: 52px; max-height: 55vh; overflow: auto; list-style: none; margin: 0; padding: 8px 12px;
            display: none; grid-template-columns: repeat(2, minmax(150px, 1fr)); gap: 2px 18px; font-size: 12px;
@@ -71,11 +71,11 @@
 <ul id="hoods" class="card"></ul>
 <p id="credits" class="card">Map drawn from © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors and
   <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Mapzen terrain tiles</a>. Fog and sun from NOAA GOES-18 imagery
-  served by the Iowa Environmental Mesonet; rain from NOAA MRMS radar. Transit positions from 511 SF Bay via Catenary Maps.
+  served by the Iowa Environmental Mesonet; rain from NOAA MRMS radar. Transit positions from 511 SF Bay via Catenary Maps; Muni route lines from SFMTA.
   Fog is detected from above, so fog under higher cloud is not shown.</p>
 <footer>
   <span id="src" class="card">&nbsp;</span>
-  <span id="scenes" class="card"><button id="hoodsBtn">Neighbourhoods</button> <i>|</i> <a data-s="">Live</a> <i>Replays:</i> <a data-s="replay">6 July fog</a> <a data-s="rainreplay">18 Nov rain</a> <i>Demos:</i> <a data-s="fog">fog</a> <a data-s="rain">rain</a> <a data-s="mix">mixed</a> <a data-s="night">night</a> <i>|</i> <button id="creditsBtn">Credits</button></span>
+  <span id="scenes" class="card"><button id="hoodsBtn">Neighbourhoods ▴</button> <button id="routesBtn" title="Show the lines of the Muni vehicles on the map; tap a vehicle to see only its line">Routes</button> <i>|</i> <a data-s="">Live</a> <i>Replay:</i> <a data-s="replay">6 July fog</a> <a data-s="rainreplay">18 Nov rain</a> <a data-s="night">night</a> <i>|</i> <button id="creditsBtn">Credits</button></span>
 </footer>
 <script src="map-data.js"></script>
 <script src="tiles/manifest.js"></script>
@@ -84,6 +84,7 @@
 <script src="replay-rain.js"></script>
 <script src="weather.js"></script>
 <script src="transit.js"></script>
+<script src="routes.js"></script>
 <script src="render.js"></script>
 <script src="app.js"></script>
 </body>

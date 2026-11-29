@@ -117,7 +117,7 @@
   const fitZoom = () => Math.max(1, Math.min(vw / (W1 + 8), vh / (H1 - 6)));
   function setView(x, y, z) {
     const zmin = Math.max(1, fitZoom() * 0.8);
-    cam.z = clamp(z, zmin, 88);
+    cam.z = clamp(z, zmin, 48);
     cam.x = clamp(x, 0, W1); cam.y = clamp(y, 10, H1);
   }
   function home() {
@@ -125,8 +125,12 @@
     if (vh > vw * 1.2) setView(300, 186, Math.max(1, Math.round(fitZoom() * 1.65)));
     else setView(W1 / 2, H1 / 2 + 6, Math.max(1, Math.floor(fitZoom())));
   }
-  // keep one art pixel at least one CSS pixel (and two device pixels) big: fewer pixels to composite on phones
-  const levelFor = z => { const m = Math.max(2, dpr); return z < 3.75 * m ? 1 : z < 7.5 * m ? 4 : 8; };
+  // One drawing (level 4); levels 2 and 1 are the same picture averaged down for the far views.
+  // Use the sharpest copy whose pixels are at least one device pixel and that is not too many pixels to composite.
+  function levelFor(z) {
+    for (const L of [4, 2]) { const a = z / L; if (a >= 1 && (vw / a) * (vh / a) <= 5e5) return L; }
+    return 1;
+  }
   /* screen (CSS px relative to the canvas box) <-> level-1 pixel coordinates */
   const toMap = (cx, cy) => [cam.x + (cx * dpr - vw / 2) / cam.z, cam.y + (cy * dpr - vh / 2) / cam.z];
   const toScreen = (x1, y1) => [((x1 - cam.x) * cam.z + vw / 2) / dpr, ((y1 - cam.y) * cam.z + vh / 2) / dpr];
@@ -224,7 +228,7 @@
       const u = (i + 0.5) / 2, v = (j + 0.5) / 2, k = j * SG + i;
       const c = sampleGrid(w.cloud, u, v), r = sampleGrid(w.rain, u, v);
       shadeG[k] = 255 * Math.max(smooth(0.4, 0.7, c), smooth(0.04, 0.3, r));
-      fogShadeG[k] = 255 * smooth(0.3, 0.6, sampleGrid(w.fog, u, v));
+      fogShadeG[k] = 150 * smooth(0.3, 0.6, sampleGrid(w.fog, u, v));
       wetG[k] = 255 * smooth(0.08, 0.36, r);
     }
     for (let j = 0; j < SG; j++) for (let i = 0; i < SG; i++) {
@@ -272,7 +276,7 @@
   }
 
   // ---- frame buffers ---------------------------------------------------------------------------------
-  let img = null, bw = 0, bh = 0, ext = 0, hbuf, mbuf, gbuf, fmask, topH, fa;
+  let img = null, bw = 0, bh = 0, ext = 0, hbuf, mbuf, gbuf, fmask, topH, fa, fRow = null, lRow = null;
   let S = 1, ax0 = 0, ay0 = 0, artPx = 2, rx0 = 0, rx1 = 0, ry0 = 0, ry1 = 0;
   function alloc(w, h, e) {
     if (img && w === bw && h === bh && e === ext) return;
@@ -290,8 +294,6 @@
     const mul = g.mul, sky = g.sky, lightsOn = g.lights * 255, deck = (deck1() + 3) * S;
     const drift = Math.floor(t * 2.5), blink = Math.floor(t * 1.2), beacon = Math.floor(t * 1.1) % 2 === 0;
     const sunny = g.day > 0.5;
-    // up close the fog is a mist you are inside: everything below the deck fades into it, more so lower down
-    const mist = S > 1 && anyFog, deckF = deck1() * S, mistA = S === 4 ? 0.82 : 0.74, fo = t * 0.7, fp = t * 0.18, fpal = g.fog;
     let tile = null, ttx = -1, tty = -1, tok = false;
     // sky everywhere first, then only the part of the window the map actually covers
     new Uint32Array(out.buffer).fill((255 << 24) | (Math.round(sky[2]) << 16) | (Math.round(sky[1]) << 8) | Math.round(sky[0]));
@@ -318,7 +320,7 @@
               // not loaded yet: the overview, enlarged
               const i = (((Y / S) | 0) * W1 + ((X / S) | 0)) * 4;
               r = L1.base[i]; gg = L1.base[i + 1]; b = L1.base[i + 2]; al = L1.base[i + 3];
-              m0 = L1.meta[i] * S; m1 = L1.meta[i + 1] & 0x8f; m2 = Math.min(255, L1.meta[i + 2] * S); ma = L1.meta[i + 3];
+              m0 = L1.meta[i] * S; m1 = L1.meta[i + 1] & 0xcf; m2 = Math.min(255, L1.meta[i + 2] * S); ma = L1.meta[i + 3];
               if (m0 > 255) { m1 |= (m0 >> 8) << 4; m0 &= 255; }
             }
           }
@@ -326,7 +328,7 @@
         gbuf[k] = ma ? (m2 | ((m1 & 0x80) << 1)) : -1;         // terrain height, +256 on water
         if (!vis || !al) continue;
         const hgt = m0 | (((m1 >> 4) & 3) << 8), mat = m1 & 15;
-        hbuf[k] = hgt; mbuf[k] = mat;
+        hbuf[k] = hgt; mbuf[k] = mat | ((m1 & 0x40) >> 2);     // +16: part of something tall
         // where on the ground is this pixel, and what is the weather there
         const a = (X + 0.5 - OXs) / halfTW, bb = (Y + hgt + 0.5 - TOPs) / halfTH;
         let shaded = false;
@@ -356,14 +358,6 @@
             else { r = 236; gg = 244; b = 255; }
           }
         }
-        if (mist && hgt < deckF && fogNear[clamp((bb - a) | 0, 0, SG - 1) * SG + clamp((a + bb) | 0, 0, SG - 1)]) {
-          const f = sampleGrid(wx.fog, (a + bb) / 2, (bb - a) / 2);
-          if (f > 0.3) {
-            const al = mistA * smooth(0.3, 0.6, f) * clamp((deckF - hgt) / (deckF * 0.55), 0, 1);
-            const c = fpal[puffAt((X - OXs) / S - fo, (Y + hgt - TOPs) / S + fp) > 0.5 ? 0 : 1];
-            r += (c[0] - r) * al; gg += (c[1] - gg) * al; b += (c[2] - b) * al;
-          }
-        }
         out[o] = r; out[o + 1] = gg; out[o + 2] = b; out[o + 3] = 255;
       }
     }
@@ -377,34 +371,48 @@
     }
   }
 
-  const FACES = [   // happy, sleepy, content: e eye, c cheek, m mouth
-    [".e...e.", ".e...e.", "c.mmm.c"], ["ee...ee", ".......", "c..m..c"], [".e...e.", "c.....c", "..mmm.."]];
+  const FACES = {   // per level: happy, sleepy, content.  e eye, c cheek, m mouth
+    1: [[".e...e.", ".e...e.", "c.mmm.c"], ["ee...ee", ".......", "c..m..c"], [".e...e.", "c.....c", "..mmm.."]],
+    2: [[".ee...ee.", ".ee...ee.", "c.......c", "..mmmmm.."], ["eee...eee", ".........", "c..mmm..c"], [".ee...ee.", "c.......c", "...mmm..."]],
+    4: [["..ee.......ee..", "..ee.......ee..", "..ee.......ee..", "...............", "cc..m.....m..cc", "cc...mmmmm...cc"],
+        ["...............", ".eeee.....eeee.", "...............", "cc...........cc", "cc....mmm....cc"],
+        ["..ee.......ee..", "..ee.......ee..", "...............", "cc...........cc", "cc...mmmmm...cc"]],
+  };
   function drawFog(out, g, t) {
-    if (!wx || !anyFog || S !== 1) return;          // the solid blanket is the far view; closer in, see drawGround
+    if (!wx || !anyFog) return;
     const OXs = OX1 * S, TOPs = TOP1 * S, halfTW = 4 * S, halfTH = 2 * S;
-    // from afar the bank is solid; up close you are inside it and still see the street through it
-    const deck = deck1() * S, pal = g.fog, veil = S === 1 ? 1 : S === 4 ? 0.8 : 0.72;
+    const deck = deck1() * S, pal = g.fog, veil = 1;
     const ox = t * 0.7, oy = t * 0.18, rows = bh + ext;
     fmask.fill(0); topH.fill(-1);
+    // fog density and billow shape change slowly: at the full-size level work them out once per 2 x 2 pixels
+    const step = S === 4 ? 2 : 1, cw = Math.ceil(bw / step) + 1;
+    if (!fRow || fRow.length < cw) { fRow = new Float32Array(cw); lRow = new Float32Array(cw); }
     for (let by = ry0; by < ry1; by++) {
       const gl = ay0 + by - TOPs;
+      if ((by - ry0) % step === 0) {
+        const bb = (gl + 0.5) / halfTH;
+        for (let ci = (rx0 / step) | 0; ci * step < rx1; ci++) {
+          const X = ax0 + ci * step, a = (X + 0.5 - OXs) / halfTW;
+          if (!fogNear[clamp((bb - a) | 0, 0, SG - 1) * SG + clamp((a + bb) | 0, 0, SG - 1)]) { fRow[ci] = 0; continue; }
+          fRow[ci] = sampleGrid(wx.fog, (a + bb) / 2, (bb - a) / 2);
+          lRow[ci] = fRow[ci] < 0.3 ? 0 : puffAt((X - OXs) / S - ox, gl / S + oy);
+        }
+      }
       for (let bx = rx0; bx < rx1; bx++) {
         const k = by * bw + bx, s0 = gbuf[k];
         if (s0 < 0) continue;
-        const X = ax0 + bx, a = (X + 0.5 - OXs) / halfTW, bb = (gl + 0.5) / halfTH;
-        if (!fogNear[clamp((bb - a) | 0, 0, SG - 1) * SG + clamp((a + bb) | 0, 0, SG - 1)]) continue;
-        const f = sampleGrid(wx.fog, (a + bb) / 2, (bb - a) / 2);
+        const ci = (bx / step) | 0, f = fRow[ci];
         if (f < 0.3) continue;
-        const s = s0 & 255, lump = puffAt((X - OXs) / S - ox, gl / S + oy);
+        const s = s0 & 255, lump = lRow[ci];
         const full = deck + (lump > 0.5 ? S : 0);
         if (full <= s + S) continue;                    // ground above the deck stays clear
-        fa[k] = 255 * smooth(0.3, 0.6, f);                // the edge fades out instead of ending in a line
+        fa[k] = f < 0.36 ? 115 : f < 0.44 ? 190 : 255;     // the edge thins in two clean steps
         topH[k] = (s + S + Math.round((full - s - S) * smooth(0.3, 0.8, f))) | (lump > 0.5 ? 0x4000 : 0)
           | (f < 0.42 ? 0x2000 : 0) | (lump > 0.35 && lump <= 0.5 ? 0x1000 : 0);
       }
     }
     const paint = (i, c, a) => {
-      if (fmask[i] || mbuf[i] === MAT.SKIRT) return;
+      if (fmask[i] || (mbuf[i] & 15) === MAT.SKIRT) return;
       fmask[i] = 1;
       const o = i * 4;
       if (a >= 1) { out[o] = c[0]; out[o + 1] = c[1]; out[o + 2] = c[2]; }
@@ -430,24 +438,24 @@
         }
       }
     }
-    if (S !== 1) return;
-    // a few sleepy faces riding on the biggest billows
+    // sleepy faces riding on the biggest billows
     const eye = [pal[3][0] * 0.45, pal[3][1] * 0.47, pal[3][2] * 0.6], cheek = [246, 160, 170];
-    for (let ry = Math.floor((ay0 - TOPs + oy) / PH) - 1; ry <= Math.ceil((ay0 + rows - TOPs + oy) / PH); ry++) {
-      for (let rx = Math.floor((ax0 - OXs - ox) / PW) - 1; rx <= Math.ceil((ax0 + bw - OXs - ox) / PW) + 1; rx++) {
+    const x0p = (ax0 - OXs) / S - ox, y0p = (ay0 - TOPs) / S + oy;
+    for (let ry = Math.floor(y0p / PH) - 1; ry <= Math.ceil((y0p + rows / S) / PH); ry++) {
+      for (let rx = Math.floor(x0p / PW) - 1; rx <= Math.ceil((x0p + bw / S) / PW) + 1; rx++) {
         for (const [fx, fy, kind] of faces) {
-          const X = Math.round(fx + rx * PW + ox) + OXs, gl = Math.round(fy + ry * PH - oy);
-          const bx = X - ax0, by = gl + TOPs - ay0;
-          if (bx < 4 || by < 0 || bx >= bw - 4 || by >= rows) continue;
+          const X = Math.round((fx + rx * PW + ox) * S) + OXs, gl = Math.round((fy + ry * PH - oy) * S);
+          const bx = X - ax0, by = gl + TOPs - ay0, rowsF = FACES[S][kind], fw = rowsF[0].length;
+          if (bx < fw || by < 0 || bx >= bw - fw || by >= rows) continue;
           const raw = topH[by * bw + bx];
           if (raw < 0 || !(raw & 0x4000) || (raw & 0x2000)) continue;
           const T = raw & 0xfff, sy = by - T;
-          if (sy < 1 || sy >= bh - 3 || sampleGrid(wx.fog, ((X - OXs) / 4 + gl / 2) / 2, (gl / 2 - (X - OXs) / 4) / 2) < 0.8) continue;
-          const rowsF = FACES[kind];
-          for (let r = 0; r < 3; r++) for (let c = 0; c < 7; c++) {
+          const u = ((X - OXs) / halfTW + gl / halfTH) / 2, v = (gl / halfTH - (X - OXs) / halfTW) / 2;
+          if (sy < 1 || sy >= bh - rowsF.length || sampleGrid(wx.fog, u, v) < 0.8) continue;
+          for (let r = 0; r < rowsF.length; r++) for (let c = 0; c < fw; c++) {
             const ch = rowsF[r][c];
             if (ch === '.') continue;
-            const col = ch === 'c' ? cheek : eye, o = ((sy + r) * bw + bx - 3 + c) * 4;
+            const col = ch === 'c' ? cheek : eye, o = ((sy + r) * bw + bx - (fw >> 1) + c) * 4;
             out[o] = col[0]; out[o + 1] = col[1]; out[o + 2] = col[2];
           }
         }
@@ -493,8 +501,8 @@
     }
   }
   function drawClouds(out, g, t) {
-    if (!wx || S === 8) return;     // at street level you are under the clouds, not looking at them
-    const sc = S === 1 ? 1 : 2;
+    if (!wx) return;
+    const sc = S === 4 ? 2 : 1;
     const m = g.mul, k = v => [v[0] * lerp(1, m[0], 0.8), v[1] * lerp(1, m[1], 0.8), v[2] * lerp(1, m[2], 0.8)];
     const pale = { W: k([236, 240, 246]), L: k([212, 220, 231]), S: k([184, 195, 211]) };
     const grey = { W: k([176, 184, 199]), L: k([148, 157, 175]), S: k([116, 126, 147]) };
@@ -552,51 +560,107 @@
     lrv: [[200, 48, 44], [208, 214, 222], [255, 255, 255]], streetcar: [[246, 236, 200], [62, 134, 92], [70, 170, 110]],
     cablecar: [[240, 206, 110], [128, 40, 44], [250, 200, 70]], other: [[250, 250, 250], [70, 110, 180], [120, 150, 220]],
   };
-  const SHORT = [".oooooooooo.", "owwwwwwwwwwo", "obgbgbgbgbyo", "obbbbbbbbbbo", "ookkooookkoo"];
-  const VSPR = {   // facing right; mirrored when heading west.  o outline, w roof, g glass, b body, y lamp, k wheel
-    bus: SHORT, streetcar: SHORT, other: SHORT, cablecar: [".oooooooo.", "owwwwwwwwo", "obg.gg.gbo", "obbbbbbbbo", "ookkookkoo"],
-    trolley: ["....o.......", "...o........"].concat(SHORT),
-    lrv: [".oooooooooooooooo.", "owwwwwwwwwwwwwwwwo", "obgbgbgbobgbgbgbyo", "obbbbbbbobbbbbbbbo", "ookkoookkoookkoooo"],
-  };
+  const BUS4 = [".ooooooo.", "owwwwwwwo", "obgbgbgyo", "obbbbbbbo", "ookoookoo"];
+  const LRV4 = [".ooooooooooo.", "owwwwwwwwwwwo", "obgbgbobgbgyo", "obbbbbobbbbbo", "ookoookoookoo"];
   let drawn = [];                   // what was drawn last frame, for picking
+  const routeState = { on: false, only: null };
+  let routeLines = {};              // route -> { rgb, lines: [Float32Array of u,v pairs] }
+  function setRoutes(R) {
+    routeLines = {};
+    for (const [id, r] of Object.entries(R || {})) {
+      const n = parseInt(r.color.slice(1), 16);
+      routeLines[id] = { rgb: [n >> 16, (n >> 8) & 255, n & 255], name: r.name, lines: r.lines.map(l => {
+        const a = new Float32Array(l.length);
+        for (let i = 0; i < l.length; i += 2) { const [u, v] = llToUV(l[i], l[i + 1]); a[i] = u; a[i + 1] = v; }
+        return a;
+      }) };
+    }
+  }
+  /* A vehicle or a route line is on the ground. Towers, landmarks and bridges (flagged tall in the art)
+     hide it whenever they stand in front of it; so does a hill that rises well above it. Ordinary houses
+     and trees do not, or the streets behind them would show nothing at all. */
+  const hideTol = () => Math.round(2.5 * S);
+  function drawRoutes(out, active) {
+    if (!routeState.on && !routeState.only) return;
+    const OXs = OX1 * S, TOPs = TOP1 * S, tol = hideTol(), rows = bh + ext, thick = S === 4 && routeState.only ? 2 : 1;
+    for (const [id, r] of Object.entries(routeLines)) {
+      if (routeState.only ? id !== routeState.only : !active.has(id)) continue;
+      const c = r.rgb;
+      for (const l of r.lines) {
+        let px = 0, py = 0;
+        for (let i = 0; i < l.length; i += 2) {
+          const x = Math.round(OXs + (l[i] - l[i + 1]) * 4 * S) - ax0, y = Math.round(TOPs + (l[i] + l[i + 1]) * 2 * S) - ay0;
+          if (i && !((x < 0 && px < 0) || (y < 0 && py < 0) || (x >= bw && px >= bw) || (y >= rows && py >= rows))) {
+            // walk the segment on the ground lattice, lifting each step onto the terrain
+            let dx = Math.abs(x - px), dy = Math.abs(y - py), sx = px < x ? 1 : -1, sy = py < y ? 1 : -1, err = dx - dy, qx = px, qy = py;
+            for (let guard = 0; guard < 6000; guard++) {
+              if (qx >= 0 && qy >= 0 && qx < bw && qy < rows) {
+                const g0 = gbuf[qy * bw + qx], s0 = g0 < 0 ? 0 : g0 & 255;
+                for (let w = 0; w < thick; w++) {
+                  const yy = qy - s0 - w;
+                  if (yy < 0 || yy >= bh) continue;
+                  const k = yy * bw + qx;
+                  if (hbuf[k] > s0 + ((mbuf[k] & 16) ? 0 : tol)) continue;
+                  const o = k * 4;
+                  out[o] += (c[0] - out[o]) * 0.82; out[o + 1] += (c[1] - out[o + 1]) * 0.82; out[o + 2] += (c[2] - out[o + 2]) * 0.82;
+                }
+              }
+              if (qx === x && qy === y) break;
+              const e2 = 2 * err;
+              if (e2 > -dy) { err -= dy; qx += sx; }
+              if (e2 < dx) { err += dx; qy += sy; }
+            }
+          }
+          px = x; py = y;
+        }
+      }
+    }
+  }
   function drawVehicles(out, g, now) {
     drawn = [];
     const T = window.SFTRANSIT;
     if (!T || !wx.live) return;     // replays and demos are not now: no live vehicles on them
     const list = T.vehicles(now), dim = lerp(1, 0.78, g.night);
-    const OXs = OX1 * S, TOPs = TOP1 * S;
+    const OXs = OX1 * S, TOPs = TOP1 * S, tol = hideTol(), ink = [38, 40, 58];
+    drawRoutes(out, new Set(list.map(q => q.route)));
     for (const vh of list) {
+      if (routeState.only && vh.route !== routeState.only) continue;
       const [u, v] = llToUV(vh.lat, vh.lon);
       if (u < 0 || v < 0 || u >= NC || v >= NC) continue;
+      if (sampleGrid(wx.fog, u, v) > 0.5) continue;          // under the fog blanket
       const X = Math.round(OXs + (u - v) * 4 * S), gl = Math.round((u + v) * 2 * S);
       const bx = X - ax0, by = gl + TOPs - ay0;
       if (bx < -8 || by < 0 || bx >= bw + 8 || by >= bh + ext) continue;
       const gk = by * bw + clamp(bx, 0, bw - 1), s = gbuf[gk] < 0 ? 0 : gbuf[gk] & 255;
       const sy = by - s, pal = VCOL[vh.kind] || VCOL.other;
       if (sy < 0 || sy >= bh) continue;
+      const behind = (x, y) => {
+        if (x < 0 || y < 0 || x >= bw || y >= bh) return false;
+        const k = y * bw + x;
+        return hbuf[k] > s + (sy - y) + ((mbuf[k] & 16) ? 0 : tol);           // something tall stands in front of it
+      };
+      // mostly behind a building: leave it out rather than draw a sliver
+      let hid = 0;
+      for (let dy = 0; dy < 4; dy++) for (let dx = -3; dx <= 3; dx += 2) hid += behind(bx + dx * (S >> 1), sy - dy * (S >> 2)) ? 1 : 0;
+      if (hid > 9) continue;
       drawn.push({ v: vh, x: X / S, y: (ay0 + sy) / S });
       const put = (x, y, c) => {
-        if (x < 0 || y < 0 || x >= bw || y >= bh) return;
+        if (x < 0 || y < 0 || x >= bw || y >= bh || behind(x, y)) return;
         const o = (y * bw + x) * 4; out[o] = c[0] * dim; out[o + 1] = c[1] * dim; out[o + 2] = c[2] * dim;
       };
-      const ink = [38, 40, 58];
       if (S === 1) {
-        if (sampleGrid(wx.fog, u, v) > 0.5) continue;        // under the blanket: not visible from up here
         put(bx, sy, pal[2]);
         if (vh.kind === 'lrv') put(bx + 1, sy, pal[2]);
-      } else if (S === 4) {
-        const w = vh.kind === 'lrv' ? 7 : 5;
-        for (let dx = 0; dx < w; dx++) for (let dy = 0; dy < 4; dy++) {
-          const edge = dx === 0 || dy === 0 || dx === w - 1 || dy === 3;
-          put(bx - (w >> 1) + dx, sy - 3 + dy, edge ? ink : dy === 1 ? pal[0] : pal[1]);
-        }
+      } else if (S === 2) {
+        const w = vh.kind === 'lrv' ? 4 : 3;
+        for (let dx = 0; dx < w; dx++) { put(bx - 1 + dx, sy - 2, pal[0]); put(bx - 1 + dx, sy - 1, pal[1]); put(bx - 1 + dx, sy, ink); }
       } else {
-        const rows = VSPR[vh.kind] || VSPR.other, w = rows[rows.length - 1].length;
+        const rows = vh.kind === 'lrv' ? LRV4 : BUS4, w = rows[0].length;
         const west = vh.heading != null && vh.heading > 180 && vh.heading < 360;
         const colors = { o: ink, w: pal[0], b: pal[1], g: [70, 96, 130], y: [255, 230, 150], k: [20, 20, 28] };
         for (let r = 0; r < rows.length; r++) for (let c = 0; c < w; c++) {
           const ch = rows[r][west ? w - 1 - c : c];
-          if (ch && ch !== '.') put(bx - (w >> 1) + c, sy - rows.length + 1 + r, colors[ch]);
+          if (ch !== '.') put(bx - (w >> 1) + c, sy - rows.length + 1 + r, colors[ch]);
         }
       }
     }
@@ -609,7 +673,7 @@
     S = levelFor(cam.z);
     artPx = cam.z / S;                               // device pixels per art pixel
     const w = Math.ceil(vw / artPx) + 2, h = Math.ceil(vh / artPx) + 2;
-    alloc(w, h, (anyFog && S === 1) || anyRain ? (ALT + 6) * S : 2);
+    alloc(w, h, anyFog || anyRain ? (ALT + 6) * S : 2);
     const fx = cam.x * S - vw / (2 * artPx), fy = cam.y * S - vh / (2 * artPx);
     ax0 = Math.floor(fx); ay0 = Math.floor(fy);
     const sp = WX.sun(when, (M.N + M.S) / 2, (M.E + M.W) / 2), g = grade(sp.elev), out = img.data;
@@ -623,7 +687,7 @@
     st.width = (bw * artPx / dpr) + 'px'; st.height = (bh * artPx / dpr) + 'px';
     st.transform = `translate(${((ax0 - fx) * artPx / dpr).toFixed(2)}px,${((ay0 - fy) * artPx / dpr).toFixed(2)}px)`;
     if (frameNo % 30 === 0) evict();
-    return { sun: sp, sky: g.sky, level: S, overcast, night: g.night };
+    return { sun: sp, sky: g.sky, level: S, overcast, fog: coverage, night: g.night };
   }
 
   /* What is under a point of the canvas box (CSS px): the ground position, and a vehicle if one is close. */
@@ -657,5 +721,5 @@
   }
 
   window.SFRENDER = { init, attach, resize, setWeather, frame, pick, conditionAt, llToUV, llToScreen, cam, setView,
-                      zoomAt, home, fitZoom, toMap, levelFor, setTileBase: b => { tileBase = b; } };
+                      zoomAt, home, fitZoom, toMap, levelFor, setRoutes, routes: routeState, setTileBase: b => { tileBase = b; } };
 })();
