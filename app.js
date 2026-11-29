@@ -468,7 +468,11 @@
   function updateTimeline() {
     if (historyOpen) return;
     const end = published.at(-1)?.ms || 0;
-    const merged = published.concat(recent.filter(f=>f.ms>end && (!liveFrame?.tSat || f.ms < +liveFrame.tSat-1000)));
+    // The archive can catch up to (or pass) the live tile feed. Reserve the
+    // live slider position for its scan, so Left always goes back in time.
+    const cutoff = liveFrame?.tSat ? +liveFrame.tSat - 1000 : Infinity;
+    const merged = published.concat(recent.filter(f=>f.ms>end))
+      .filter(f=>Date.parse(f.sat || f.slot)<cutoff);
     if (!merged.length) return;
     const endMinute = Math.floor(merged.at(-1).ms/60000);
     frames = merged.filter(f=>Math.floor(f.ms/60000)>=endMinute-1440);
