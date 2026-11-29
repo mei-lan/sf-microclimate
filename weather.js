@@ -4,7 +4,7 @@
      GOES-18 channel 2  (visible, 0.5 km)      -> daytime cloud brightness
      GOES-18 channel 7  (3.9 um, 2 km)         -> night-time fog test
      GOES-18 channel 13 (10.3 um, 2 km)        -> cloud-top temperature
-       map tiles from the Iowa Environmental Mesonet, new about every 5 minutes
+       map tiles from the Iowa Environmental Mesonet, every minute in a covering mesoscale sector or every five minutes regionally
      NOAA MRMS base reflectivity (1 km)        -> rain
        from NOAA's own map server, new every 2 minutes (see "radar" below)
    The image colours are decoded back to physical values with the ramps the
@@ -19,7 +19,7 @@
 (function () {
   'use strict';
   const M = window.SFMAP, LUT = window.SFLUT;
-  const WG = 36;                       // weather cells per side (about 440 m)
+  const WG = 54;                       // weather cells per side (about 440 m)
   const Z = 10;
   const TILES = 'https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/';
   const STAMP = 'https://mesonet.agron.iastate.edu/data/gis/images/';
@@ -441,18 +441,49 @@
     return image;
   }
 
+  // Mesoscale sectors can be moved. Accept one only while all three bands cover
+  // the full map and have the same scan time; otherwise use the regional scan.
+  let lastSector = 'mesoscale-1', heldSatellite = null;
+  async function readSector(sector) {
+    const rapid = sector !== 'conus';
+    const valid = band => stamp('GOES/' + sector + '/channel' + band + '/GOES-18_C' + band + '.json');
+    const tSat = await within(3500, valid('13'), 'satellite time').catch(() => null);
+    if (rapid && (!tSat || Date.now() - tSat > 180000)) return null;
+    if (tSat && heldSatellite && heldSatellite.sector === sector && +heldSatellite.tSat === +tSat) return heldSatellite;
+    const bucket = tSat ? +tSat : Math.floor(Date.now() / 60000);
+    const read = band => within(6500, layer('goes_west_' + sector + '_ch' + band, bucket), 'satellite tiles');
+    const coversMap = sample => [M.S, (M.S + M.N)/2, M.N].every(lat =>
+      [M.W, (M.W + M.E)/2, M.E].every(lon => sample(lat, lon)[3] === 255));
+    const c13 = await read('13');
+    if (rapid && !coversMap(c13)) return null;
+    const [vis,c7,t2,t7] = await Promise.all([read('02'), read('07'),
+      rapid ? within(3500, valid('02'), 'visible scan time') : null,
+      rapid ? within(3500, valid('07'), 'infrared scan time') : null]);
+    if (rapid && (!coversMap(vis) || !coversMap(c7) || !t2 || !t7 ||
+        Math.abs(t2-tSat) > 5000 || Math.abs(t7-tSat) > 5000)) return null;
+    return {sector, tSat, vis, c7, c13};
+  }
+
+  async function satelliteScan() {
+    const other = lastSector === 'mesoscale-1' ? 'mesoscale-2' : 'mesoscale-1';
+    for (const sector of [lastSector, other]) {
+      const scan = await readSector(sector).catch(() => null);
+      if (scan) { lastSector = sector; heldSatellite = scan; return scan; }
+    }
+    heldSatellite = await readSector('conus');
+    return heldSatellite;
+  }
+
   async function fetchLive() {
-    const bucket = Math.floor(Date.now() / 120000);
-    const [vis, c7, c13, radar, tSat, tsObs] = await Promise.all([
-      layer('goes_west_conus_ch02', bucket), layer('goes_west_conus_ch07', bucket),
-      layer('goes_west_conus_ch13', bucket),
-      // no radar must not take the fog map down with it
-      fetchRadar().catch(e => ({ dbz: null, tRadar: null, source: null, error: e.message })),
-      stamp('GOES/conus/channel13/GOES-18_C13.json'), surfaceTemp(),
+    const [scan, radar, tsObs] = await Promise.all([
+      satelliteScan(), fetchRadar().catch(e => ({ dbz: null, tRadar: null, source: null, error: e.message })), surfaceTemp(),
     ]);
+    const {vis, c7, c13, tSat} = scan;
     const temperature13 = (lat, lon) => kelvin(lookup(irInv, c13(lat, lon)));
-    return weatherFrame((lat, lon) => reflectance(vis(lat, lon)), (lat, lon) => kelvin(lookup(greyInv, c7(lat, lon))),
-                        temperature13, radar, tSat, tsObs, new Date(), true, (lat, lon) => c13(lat, lon)[3]);
+    const w = weatherFrame((lat, lon) => reflectance(vis(lat, lon)), (lat, lon) => kelvin(lookup(greyInv, c7(lat, lon))),
+                           temperature13, radar, tSat, tsObs, new Date(), true, (lat, lon) => c13(lat, lon)[3]);
+    w.sector = scan.sector;
+    return w;
   }
 
   function weatherFrame(visible, temperature7, temperature13, radar, tSat, tsObs, time, live, alpha13) {
@@ -503,7 +534,7 @@
       return d[(y*im.width+x)*4+band];
     };
     const echo = Float32Array.from(atob(entry.echo), c => c.charCodeAt(0) ? (c.charCodeAt(0)-65)/2 : NO_ECHO);
-    const radar = mrmsGrid(M, echo, -12254, 3786, 20, 17, new Date(entry.radar));
+    const radar = mrmsGrid(M, echo, -12263, 3789, 29, 24, new Date(entry.radar));
     const w = weatherFrame((a,b) => (sample(a,b,0)/255)**2, (a,b) => kelvin(sample(a,b,1)),
       (a,b) => kelvin(sample(a,b,2)), radar, new Date(entry.sat),
       entry.station ? entry.station.c + 273.15 : null, new Date(entry.slot), false);
@@ -536,11 +567,21 @@
   }
 
   /* A stored real scene (site/replay.js), classified offline with the same rules. */
+  // The bundled demo replays were captured on the original 36 × 36 city grid.
+  function cityReplayGrid(values) {
+    const result = new Float32Array(WG * WG);
+    for (let j = 0; j < WG; j++) for (let i = 0; i < WG; i++) {
+      const [lat, lon] = cellLatLon(i, j, 0.5, 0.5);
+      const x = Math.floor((lon + 122.53) / 0.18 * 36), y = Math.floor((37.842 - lat) / 0.142 * 36);
+      if (x >= 0 && x < 36 && y >= 0 && y < 36) result[j * WG + i] = values[y * 36 + x];
+    }
+    return result;
+  }
   function replay(r) {
-    const fog = Float32Array.from(r.fog), cloud = Float32Array.from(r.cloud);
+    const fog = cityReplayGrid(r.fog), cloud = cityReplayGrid(r.cloud);
     return { WG, fog: blur(fog), cloud: blur(cloud), rain: new Float32Array(WG * WG),
              time: new Date(r.when), tSat: new Date(r.when), tRadar: null, live: false, replay: true };
   }
 
-  window.SFWX = { WG, CFG, RADAR, classify, sun, fetchLive, fetchRadar, archiveFrame, demo, replay, tileXY };
+  window.SFWX = { WG, CFG, RADAR, classify, sun, fetchLive, fetchRadar, archiveFrame, demo, replay, cityReplayGrid, tileXY };
 })();

@@ -9,7 +9,8 @@ import time
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor
+from itertools import repeat
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -20,9 +21,9 @@ from grib_mrms import unpack, values
 
 GOES = 'https://noaa-goes18.s3.amazonaws.com/'
 MRMS = 'https://noaa-mrms-pds.s3.amazonaws.com/'
-W, E, S, N = -122.53, -122.35, 37.700, 37.842
+W, E, S, N = -122.62, -122.35, 37.6645, 37.8775
 UTC = timezone.utc
-STEP = timedelta(minutes=30)
+STEP = timedelta(minutes=5)
 def iso(t):
     return t.isoformat(timespec='seconds').replace('+00:00', 'Z')
 
@@ -90,7 +91,7 @@ def satellite_band(key, size, channel):
         p = f['goes_imager_projection'].attrs
         a, b, height, origin = (p[k].item() for k in ('semi_major_axis','semi_minor_axis',
                                      'perspective_point_height','longitude_of_projection_origin'))
-        frac = (np.arange(180) + 0.5) / 180
+        frac = (np.arange(270) + 0.5) / 270
         lat = np.radians(N - frac[:, None] * (N - S))
         delta = np.radians(W + frac[None, :] * (E - W) - origin)
         phi = np.arctan((b/a)**2 * np.tan(lat))
@@ -115,7 +116,7 @@ def radar_crop(key):
     g = unpack(gzip.decompress(request(MRMS + key)))
     assert g['ni'] == 7000 and g['nj'] == 3500 and abs(g['di']-.01)<1e-6
     image, decode = values(g)
-    w, n, nx, ny = -12254, 3786, 20, 17
+    w, n, nx, ny = -12263, 3789, 29, 24
     i = round((w/100+.005 - (g['lo1']-360 if g['lo1']>180 else g['lo1']))/g['di'])
     j = round((g['la1'] - (n/100-.005))/g['dj'])
     z = decode(np.asarray(image.crop((i,j,i+nx,j+ny))).astype(float))
@@ -132,10 +133,44 @@ def station_observations(start,end):
     return sorted((row['station'],datetime.fromisoformat(row['valid']).replace(tzinfo=UTC),float(row['tmpc']))
                   for row in rows if row['tmpc'] not in ('','M','null'))
 
+def frame(t, stations, radar):
+    # ABI CONUS starts at :01, :06, ... UTC. Match bands by actual scan start.
+    before = t-timedelta(minutes=5)
+    prefix = before.strftime('ABI-L2-CMIPC/%Y/%j/%H/OR_ABI-L2-CMIPC-M6C')
+    scan = before.strftime('%Y%j%H') + f'{before.minute+1:02}'
+    bands,urls = [],[]
+    for ch in (2,7,13):
+        files = list(objects(GOES, prefix+f'{ch:02}_G18_s'+scan))
+        if not files:
+            raise ValueError(f'no GOES channel {ch} for {scan}')
+        key,size = files[-1]
+        urls.append(key)
+        bands.append(satellite_band(key,size,ch))
+    ts = datetime.strptime(urls[-1].split('_s')[-1][:13],'%Y%j%H%M%S').replace(tzinfo=UTC)
+    tr = max(r for r in radar if t-timedelta(minutes=6) <= r <= t)
+    buf = io.BytesIO()
+    Image.fromarray(np.stack(bands,axis=-1)).save(buf,format='PNG')
+    station = None
+    for name in ['SFO','OAK']:
+        reports = [r for r in stations if r[0]==name and t-timedelta(hours=2)<=r[1]<=t]
+        if reports:
+            st,dt,temp=reports[-1]
+            station={'id':'K'+st,'time':iso(dt),'c':temp}
+            break
+    return dict(slot=iso(t),sat=iso(ts),radar=iso(tr),station=station,goes=urls,mrms=radar[tr],
+                bands=base64.b64encode(buf.getvalue()).decode(),echo=radar_crop(radar[tr]))
+def attempt(t, stations, radar):
+    try:
+        return frame(t, stations, radar)
+    except Exception as exc:
+        print(iso(t),str(exc),flush=True)
+        return None
+
+
 def build(path):
-    now = datetime.now(UTC) - timedelta(minutes=5)
-    stop = now.replace(minute=30 if now.minute>=30 else 0, second=0, microsecond=0)
-    slots = [stop - i*STEP for i in range(48,-1,-1)]
+    now = datetime.now(UTC) - timedelta(minutes=2)
+    stop = now.replace(minute=now.minute // 5 * 5, second=0, microsecond=0)
+    slots = [stop - i*STEP for i in range(288,-1,-1)]
     old = json.loads(path.read_text())['frames'] if path.exists() else []
     frames = {r['slot']:r for r in old if iso(slots[0]) <= r['slot'] <= iso(stop)}
     missing = [t for t in slots if iso(t) not in frames]
@@ -152,46 +187,14 @@ def build(path):
         for key,_ in objects(MRMS, 'CONUS/MergedBaseReflectivityQC_00.50/'+day.strftime('%Y%m%d')+'/'):
             date = datetime.strptime(key.split('_')[-1].split('.')[0], '%Y%m%d-%H%M%S').replace(tzinfo=UTC)
             radar[date] = key
-    def frame(t):
-        # ABI CONUS starts at :01, :06, ... UTC. Match bands by actual scan start.
-        before = t-timedelta(minutes=5)
-        prefix = before.strftime('ABI-L2-CMIPC/%Y/%j/%H/OR_ABI-L2-CMIPC-M6C')
-        scan = before.strftime('%Y%j%H') + f'{before.minute+1:02}'
-        bands,urls = [],[]
-        for ch in (2,7,13):
-            files = list(objects(GOES, prefix+f'{ch:02}_G18_s'+scan))
-            if not files:
-                raise ValueError(f'no GOES channel {ch} for {scan}')
-            key,size = files[-1]
-            urls.append(key)
-            bands.append(satellite_band(key,size,ch))
-        ts = datetime.strptime(urls[-1].split('_s')[-1][:13],'%Y%j%H%M%S').replace(tzinfo=UTC)
-        tr = max(r for r in radar if t-timedelta(minutes=6) <= r <= t)
-        buf = io.BytesIO()
-        Image.fromarray(np.stack(bands,axis=-1)).save(buf,format='PNG')
-        station = None
-        for name in ['SFO','OAK']:
-            reports = [r for r in stations if r[0]==name and t-timedelta(hours=2)<=r[1]<=t]
-            if reports:
-                st,dt,temp=reports[-1]
-                station={'id':'K'+st,'time':iso(dt),'c':temp}
-                break
-        return dict(slot=iso(t),sat=iso(ts),radar=iso(tr),station=station,goes=urls,mrms=radar[tr],
-                    bands=base64.b64encode(buf.getvalue()).decode(),echo=radar_crop(radar[tr]))
-    def attempt(t):
-        try:
-            return frame(t)
-        except Exception as exc:
-            print(iso(t),str(exc),flush=True)
-            return None
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        for item in pool.map(attempt,missing):
+    with ProcessPoolExecutor(max_workers=6) as pool:
+        for item in pool.map(attempt, missing, repeat(stations), repeat(radar)):
             if item:
                 frames[item['slot']]=item
                 print(item['slot'],'OK',flush=True)
     if not frames or not any(iso(t) in frames for t in missing):
         raise ValueError('No usable new observations')
-    path.write_text(json.dumps({'version':1,'stepMinutes':30,'frames':[frames[k] for k in sorted(frames)]},separators=(',',':')))
+    path.write_text(json.dumps({'version':2,'stepMinutes':5,'frames':[frames[k] for k in sorted(frames)]},separators=(',',':')))
     print(len(frames),'frames;',path.stat().st_size,'bytes',flush=True)
 
 if __name__ == '__main__':

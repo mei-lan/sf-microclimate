@@ -17,7 +17,7 @@
     ['Treasure Island', 37.823, -122.371],
   ];
   // the few names shown on the whole-city view; zoomed in, every neighbourhood is named
-  const WIDE = [['Sunset', 37.753, -122.490], ['Richmond', 37.779, -122.490], ['Downtown', 37.783, -122.397],
+  const WIDE = [['Pacific Ocean', 37.765, -122.583], ['Ocean Beach', 37.758, -122.510], ['Sunset', 37.753, -122.490], ['Richmond', 37.779, -122.490], ['Downtown', 37.783, -122.397],
     ['Mission', 37.757, -122.418], ['Bayview', 37.730, -122.388]];
   const WORD = { fog: 'Fog', rain: 'Rain', cloudy: 'Cloudy', sun: 'Sun', clear: 'Clear' };
   const KIND = { bus: 'bus', trolley: 'trolleybus', lrv: 'Muni Metro', streetcar: 'streetcar', cablecar: 'cable car', other: 'ferry or train' };
@@ -94,10 +94,10 @@
     $('scanLegend').hidden = mode !== 'satellite';
     if (mode === 'satellite') {
       $('now').textContent = w.tSat ? scanTime.format(w.tSat) : 'Scan time unavailable';
-      $('summary').textContent = 'GOES-18 infrared · 10.3 µm';
+      $('summary').textContent = 'GOES-18 infrared · 10.3 µm · ' + (w.sector && w.sector !== 'conus' ? '1 min sector' : '5 min regional');
     } else if (mode === 'radar') {
       $('now').textContent = w.tRadar ? scanTime.format(w.tRadar) : 'Scan time unavailable';
-      $('summary').textContent = w.radarSource + (w.radarImage.hasEcho ? '' : ' · No echoes over SF');
+      $('summary').textContent = w.radarSource + (w.radarImage.hasEcho ? '' : ' · No echoes in view');
     } else {
       $('summary').innerHTML = describe();
     }
@@ -117,7 +117,7 @@
   /* A stored real radar frame. Radar says nothing about cloud, so the sky is simply drawn overcast. */
   function rainReplay() {
     const r = window.SFREPLAY_RAIN, n = WX.WG * WX.WG, when = new Date(r.when);
-    return { WG: WX.WG, fog: new Float32Array(n), cloud: new Float32Array(n).fill(0.8), rain: Float32Array.from(r.rain),
+    return { WG: WX.WG, fog: new Float32Array(n), cloud: new Float32Array(n).fill(0.8), rain: WX.cityReplayGrid(r.rain),
              time: when, tSat: null, tRadar: when, live: false, replay: true, radarOnly: true };
   }
 
@@ -131,7 +131,10 @@
     label(w);
   }
 
+  let refreshing = false;
   async function refresh() {
+    if (refreshing) return;
+    refreshing = true;
     try {
       const w = scene === 'replay' ? WX.replay(window.SFREPLAY)
         : scene === 'rainreplay' ? rainReplay()
@@ -142,7 +145,7 @@
     } catch (e) {
       if (!historyOpen) $('summary').textContent = 'Live data did not load (' + e.message + '). Retrying in a minute.';
       setTimeout(refresh, 60000);
-    }
+    } finally { refreshing = false; }
   }
   /* Radar is checked every minute, on its own, so rain shows up as soon as a new scan is out. */
   async function refreshRadar() {
@@ -170,9 +173,15 @@
   }
   function placeLabels() {
     const near = R.cam.z >= 5, w = stage.clientWidth, h = stage.clientHeight;
+    const occupied = [];
     for (const l of labelEls) {
       const [x, y] = R.llToScreen(l.lat, l.lon, l.el.textContent === 'Golden Gate Bridge' ? 30 : near ? 4 : 12, mode);
-      const show = (l.set === 'near') === near && x > 30 && y > 20 && x < w - 30 && y < h - 20;
+      let show = (l.set === 'near') === near && x > 30 && y > 20 && x < w - 30 && y < h - 20;
+      if (show && !near) {
+        const halfWidth = 5 + l.el.textContent.length * 3.5;
+        show = !occupied.some(box => Math.abs(y-box.y) < 16 && Math.abs(x-box.x) < halfWidth + box.halfWidth);
+        if (show) occupied.push({x, y, halfWidth});
+      }
       l.el.style.display = show ? '' : 'none';
       if (show) { l.el.style.left = x.toFixed(1) + 'px'; l.el.style.top = y.toFixed(1) + 'px'; }
     }
@@ -275,7 +284,7 @@
 
   function flyTo(lat, lon, z) {
     const [u, v] = R.llToUV(lat, lon);
-    R.setView(288 + (u - v) * 4, 40 + (u + v) * 2 - 6, z);
+    R.setView(SFMAP.OX + (u - v) * 4, SFMAP.TOP + (u + v) * 2 - 6, z);
     lastInput = performance.now();
   }
   for (const source of ['satellite', 'radar']) {
@@ -308,6 +317,8 @@
 
   async function selectFrame(index) {
     const ticket = ++generation, entry = frames[index];
+    historyOpen = true;
+    $('goLive').setAttribute('aria-pressed', 'false');
     frameIndex = index;
     $('scrub').value = index;
     const stamp = scanTime.format(new Date(entry.slot));
@@ -317,17 +328,18 @@
       if (!w) {
         w = await WX.archiveFrame(entry);
         if (ticket !== generation) return;
+        if (decoded.size >= 8) decoded.delete(decoded.keys().next().value);
         decoded.set(entry.slot, w);
       }
       showFrame(w);
       updateFiles(entry);
       const newest = new Date(frames[frames.length-1].slot);
       const stale = Date.now() - newest > 90 * 60000;
-      $('historyStatus').textContent = stamp + ' · 30 min steps' + (frames.length < 49 ? ' · gaps in archive' : '')
+      $('historyStatus').textContent = 'Last 24 h · 5 min steps' + (frames.length < 289 ? ' · gaps in archive' : '')
         + (stale ? ' · archive ends ' + scanTime.format(newest) : '');
       if (playing) {
         clearTimeout(timer);
-        timer = setTimeout(() => selectFrame((index + 1) % frames.length), 950);
+        timer = setTimeout(() => selectFrame((index + 1) % frames.length), 450);
       }
     } catch (error) {
       if (ticket !== generation) return;
@@ -339,46 +351,57 @@
   function leaveHistory() {
     historyOpen = false; generation++;
     stopPlayback();
-    $('timeline').hidden = true;
-    $('historyBtn').setAttribute('aria-expanded', 'false');
+    $('goLive').setAttribute('aria-pressed', 'true');
+    $('files').hidden = true;
+    $('scrub').value = frames.length;
+    $('scrub').setAttribute('aria-valuetext', 'Live');
+    if (frames.length) $('historyStatus').textContent = 'Last 24 h · 5 min steps';
     if (liveFrame) showFrame(liveFrame);
     else { current = window.SFSTATE = null; $('map').style.visibility = 'hidden'; refresh(); }
   }
 
-  async function openHistory() {
-    historyOpen = true;
-    const ticket = ++generation;
-    $('timeline').hidden = false;
-    $('historyBtn').setAttribute('aria-expanded', 'true');
-    $('files').hidden = true;
-    $('play').disabled = $('scrub').disabled = true;
-    $('historyStatus').textContent = 'Loading observations…';
+  let loadingArchive = false;
+  async function loadTimeline() {
+    if (scene || historyOpen || loadingArchive) return;
+    loadingArchive = true;
     try {
-      const url = 'https://raw.githubusercontent.com/mei-lan/sf-microclimate/weather-history/observations.json';
+      const url = 'https://raw.githubusercontent.com/mei-lan/sf-microclimate/weather-history/coast-5min.json';
       const response = await fetch(url, { cache: 'no-cache' });
       if (!response.ok) throw new Error('HTTP ' + response.status);
       const archive = await response.json();
-      if (ticket !== generation) return;
-      if (archive.version !== 1 || !archive.frames.length) throw new Error('Empty archive');
+      if (historyOpen) return;
+      if (archive.version !== 2 || archive.stepMinutes !== 5 || !archive.frames.length) throw new Error('Invalid archive');
       frames = archive.frames;
-      decoded.clear();
-      $('scrub').max = frames.length - 1;
-      $('play').disabled = $('scrub').disabled = false;
-      playing = true; $('play').textContent = 'Pause';
-      await selectFrame(0);
+      $('scrub').max = frames.length;     // the final stop returns to the live feeds
+      $('scrub').value = frames.length;
+      $('scrub').setAttribute('aria-valuetext', 'Live');
+      $('scrub').disabled = $('play').disabled = false;
+      $('historyStatus').textContent = 'Last 24 h · 5 min steps';
     } catch (error) {
-      if (ticket === generation) $('historyStatus').textContent = 'Archive unavailable. Return to Live and try again.';
+      if (!frames.length) $('historyStatus').textContent = 'History unavailable · retrying';
+    } finally {
+      loadingArchive = false;
     }
   }
 
-  $('historyBtn').hidden = !!scene;
-  $('historyBtn').onclick = () => historyOpen ? leaveHistory() : openHistory();
-  $('goLive').onclick = leaveHistory;
-  $('scrub').oninput = () => { stopPlayback(); selectFrame(Number($('scrub').value)); };
+  $('timeline').hidden = !!scene;
+  $('goLive').onclick = () => { leaveHistory(); loadTimeline(); };
+  $('scrub').oninput = () => {
+    stopPlayback();
+    const index = Number($('scrub').value);
+    if (index === frames.length) leaveHistory();
+    else selectFrame(index);
+  };
   $('play').onclick = () => {
     if (playing) stopPlayback();
-    else { playing = true; $('play').textContent = 'Pause'; selectFrame((frameIndex+1) % frames.length); }
+    else {
+      playing = true; $('play').textContent = 'Pause';
+      selectFrame(historyOpen ? (frameIndex + 1) % frames.length : 0);
+    }
   };
+  for (const [id, factor] of [['zoomIn', 1.5], ['zoomOut', 1 / 1.5]]) {
+    $(id).onclick = () => R.zoomAt(stage.clientWidth / 2, stage.clientHeight / 2, factor);
+  }
   $('creditsBtn').addEventListener('click', () => $('credits').classList.toggle('open'));
 
 
@@ -392,15 +415,17 @@
     }
     makeLabels();
     window.addEventListener('resize', () => { R.resize(); R.setView(R.cam.x, R.cam.y, R.cam.z); });
+    loadTimeline();
+    setInterval(() => { if (!document.hidden) loadTimeline(); }, 5 * 60000);
     if (T) T.start();
     requestAnimationFrame(loop);
     await refresh();
-    setInterval(() => { if (!scene && !document.hidden) refresh(); }, 5 * 60 * 1000);
+    setInterval(() => { if (!scene && !document.hidden) refresh(); }, 60000);
     setInterval(refreshRadar, 60 * 1000);
     setInterval(() => { if (current) label(current); }, 5 * 1000);
     document.addEventListener('visibilitychange', () => {
       if (document.hidden && playing) stopPlayback();
-      if (!document.hidden && !scene && liveFrame && Date.now() - liveFrame.time > 5 * 60 * 1000) refresh();
+      if (!document.hidden && !scene && liveFrame && Date.now() - liveFrame.time > 60000) refresh();
     });
   });
 })();

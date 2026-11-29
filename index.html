@@ -13,9 +13,9 @@
   #stage.drag { cursor: grabbing; }
   canvas#map { position: absolute; left: 0; top: 0; transform-origin: 0 0; image-rendering: pixelated; image-rendering: crisp-edges; }
   .card { background: var(--card); border-radius: 6px; backdrop-filter: blur(3px); box-shadow: 0 0 0 1px rgba(29, 42, 58, .14); }
-  header { position: fixed; left: 10px; top: 10px; max-width: min(520px, calc(100vw - 20px)); box-sizing: border-box; padding: 8px 12px 9px; }
+  header { position: fixed; left: 10px; top: 10px; width: min(440px, calc(100vw - 20px)); box-sizing: border-box; padding: 8px 12px 9px; }
   h1 { font-size: 15px; letter-spacing: .14em; text-transform: uppercase; margin: 0; }
-  .heading { display: flex; align-items: center; gap: 18px; justify-content: space-between; }
+  .heading { min-height: 28px; display: flex; align-items: center; gap: 18px; justify-content: space-between; }
   .view-button { font: inherit; color: var(--ink); border: 1px solid var(--soft); border-radius: 20px;
     background: transparent; padding: 3px 9px; cursor: pointer; position: relative; }
   .view-button::after { content: ""; position: absolute; inset: -9px 0; }
@@ -28,15 +28,25 @@
   #radarLegend, #historyStatus, #files { font-size: 12px; margin: 6px 0 0; }
   #radarLegend i { display: inline-block; width: 60px; height: 8px; border-radius: 2px;
     background: linear-gradient(to right,#6f83a9 16.6%,#49accf 16.6% 33.3%,#2dbe78 33.3% 50%,#ffd640 50% 66.6%,#fb833e 66.6% 83.3%,#e04055 83.3%); }
-  #timeline { margin-top: 10px; border-top: 1px solid var(--soft); padding-top: 7px; }
-  #transport { display: flex; align-items: center; gap: 7px; }
-  #transport input { min-width: 60px; flex: 1; accent-color: #789ac2; cursor: pointer; }
+  #timeline { margin-top: 8px; }
+  #goLive[aria-pressed="true"] { background: var(--ink); color: var(--card); }
+  #historyStatus { min-height: 1.35em; }
+  #zoom { position: fixed; right: 10px; bottom: 54px; display: grid; grid-template-columns: repeat(2, 44px); }
+  #zoom button { height: 40px; font: bold 20px monospace; border: 0; background: transparent; color: inherit; cursor: pointer; }
+  #transport { display: grid; grid-template-columns: 62px minmax(0,1fr) 56px; align-items: center; gap: 8px; }
+  #transport input { min-width: 0; width: 100%; margin: 0; accent-color: #789ac2; cursor: pointer; }
   #transport button { font: inherit; color: var(--ink); border: 1px solid var(--soft);
     border-radius: 5px; background: transparent; padding: 5px 8px; cursor: pointer; }
   #files a { color: inherit; margin-right: 8px; }
   #files summary { cursor: pointer; }
+  .timeMeta { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; min-height: 24px; }
+  #files { white-space: nowrap; position: relative; }
+  #fileLinks { position: absolute; right: 0; top: 100%; margin-top: 4px; width: 225px; padding: 8px;
+    background: var(--ink); color: var(--card); white-space: normal; border-radius: 5px; z-index: 2; }
+  .readout { height: 4.5em; overflow-y: auto; }
   #now { margin: 2px 0 0; color: var(--soft); }
   #summary { margin: 5px 0 0; font-size: 14px; }
+
   #summary b { font-weight: 700; }
   #labels span { position: absolute; transform: translate(-50%, -50%); pointer-events: none; font-size: 10px; line-height: 14px;
                  letter-spacing: .08em; text-transform: uppercase; padding: 0 4px; border-radius: 2px; color: var(--ink);
@@ -44,17 +54,18 @@
   #tip { position: absolute; pointer-events: none; background: var(--ink); color: #eaf6fb; padding: 3px 7px; border-radius: 3px;
          line-height: 1.3; white-space: nowrap; transform: translate(-50%, -170%); display: none; }
   body.dark #tip { color: #10162f; }
-  footer { position: fixed; left: 10px; right: 10px; bottom: 10px; display: flex; flex-wrap: wrap; gap: 6px 10px;
+  footer { position: fixed; left: 10px; right: 10px; bottom: 10px; display: grid; grid-template-columns: minmax(0, 1fr) 88px; gap: 10px;
            align-items: flex-end; justify-content: space-between; pointer-events: none; font-size: 12px; }
   footer > * { pointer-events: auto; padding: 5px 9px; }
-  #src { color: var(--soft); max-width: 100%; }
-  #scenes { line-height: 1.8; margin-left: auto; }
+  #src { justify-self: start; color: var(--soft); max-width: 100%; box-sizing: border-box; }
+  #scenes { grid-column: 2; line-height: 1.8; margin-left: auto; }
   footer a, footer button { color: inherit; text-decoration: none; border: 0; background: none; font: inherit; cursor: pointer;
            border-bottom: 1px dotted currentColor; margin-left: 6px; white-space: nowrap; padding: 0; }
   footer a:first-child { margin-left: 0; }
   #credits { position: fixed; right: 10px; bottom: 52px; max-width: min(360px, calc(100vw - 44px)); margin: 0; padding: 8px 12px;
              font-size: 12px; display: none; }
   #credits.open { display: block; }
+  #credits.open + #zoom { visibility: hidden; }
   #credits a { color: inherit; }
   @media (max-width: 700px) {
     #labels span { font-size: 9px; line-height: 12px; padding: 0 3px; }
@@ -67,35 +78,36 @@
 <header class="card">
   <div class="heading"><h1>San Francisco</h1><span class="views"><button class="view-button" type="button" id="satellite" aria-controls="map" aria-pressed="false" hidden>Satellite</button><button class="view-button" type="button" id="radar" aria-controls="map" aria-pressed="false" hidden>Radar</button></span></div>
   <p id="now">&nbsp;</p>
-  <p id="summary">Reading the satellite…</p>
-  <p id="scanLegend" hidden>Colder −60 °C <i aria-hidden="true"></i> +25 °C warmer</p>
-  <p id="radarLegend" hidden>Weak <i aria-hidden="true"></i> strong · rain starts at 13 dBZ</p>
-  <section id="timeline" aria-label="24-hour weather history" hidden>
+  <section id="timeline" aria-label="24-hour weather history">
     <div id="transport"><button type="button" id="play" disabled>Play</button>
       <input id="scrub" type="range" aria-label="Observation time" min="0" max="0" value="0" disabled>
-      <button type="button" id="goLive">Live</button></div>
-    <p id="historyStatus" role="status"></p>
-    <details id="files" hidden><summary>Source files</summary><div id="fileLinks"></div></details>
+      <button type="button" id="goLive" aria-pressed="true">Live</button></div>
+    <div class="timeMeta"><p id="historyStatus">Last 24 h · loading observations…</p>
+    <details id="files" hidden><summary>Source files</summary><div id="fileLinks"></div></details></div>
   </section>
+  <div class="readout"><p id="summary">Reading the satellite…</p>
+  <p id="scanLegend" hidden>Colder −60 °C <i aria-hidden="true"></i> +25 °C warmer</p>
+  <p id="radarLegend" hidden>Weak <i aria-hidden="true"></i> strong · rain starts at 13 dBZ</p></div>
 </header>
 <p id="credits" class="card">Map drawn from © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors and
   <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Mapzen terrain tiles</a>. Fog and sun from NOAA GOES-18 imagery
   served by the Iowa Environmental Mesonet; rain from NOAA MRMS radar. Transit positions and Muni route lines from 511 SF Bay via Catenary Maps.
   Fog is detected from above, so fog under higher cloud is not shown.</p>
+<div id="zoom" class="card" role="group" aria-label="Map zoom"><button id="zoomOut" aria-label="Zoom out">−</button><button id="zoomIn" aria-label="Zoom in">+</button></div>
 <footer>
   <span id="src" class="card">&nbsp;</span>
-  <span id="scenes" class="card"><button id="historyBtn" aria-expanded="false" aria-controls="timeline">24 h loop</button><button id="creditsBtn">Credits</button></span>
+  <span id="scenes" class="card"><button id="creditsBtn">Credits</button></span>
 </footer>
-<script>window.SFVER='20261128210236';</script>
-<script src="map-data.js?v=20261128210236"></script>
-<script src="tiles/manifest.js?v=20261128210236"></script>
-<script src="luts.js?v=20261128210236"></script>
-<script src="replay.js?v=20261128210236"></script>
-<script src="replay-rain.js?v=20261128210236"></script>
-<script src="weather.js?v=6e148d93cc5f"></script>
-<script src="transit.js?v=20261128210236"></script>
-<script src="routes.js?v=20261128210236"></script>
-<script src="render.js?v=4777ad13d9fd"></script>
-<script src="app.js?v=bd432c77f078"></script>
+<script>window.SFVER='239ae9556677';</script>
+<script src="map-data.js?v=239ae9556677"></script>
+<script src="tiles/manifest.js?v=239ae9556677"></script>
+<script src="luts.js?v=239ae9556677"></script>
+<script src="replay.js?v=239ae9556677"></script>
+<script src="replay-rain.js?v=239ae9556677"></script>
+<script src="weather.js?v=239ae9556677"></script>
+<script src="transit.js?v=239ae9556677"></script>
+<script src="routes.js?v=239ae9556677"></script>
+<script src="render.js?v=239ae9556677"></script>
+<script src="app.js?v=239ae9556677"></script>
 </body>
 </html>

@@ -17,7 +17,7 @@
   'use strict';
   const M = window.SFMAP, WX = window.SFWX, LV = window.SFLEVELS;
   const NC = M.NC, WG = WX.WG;
-  const W1 = 576, H1 = 340, TOP1 = 40, OX1 = 288;
+  const W1 = M.CW, H1 = M.CH, TOP1 = M.TOP, OX1 = M.OX;
   const MAT = { WATER: 1, WINDOW: 2, ROAD: 3, BEACON: 4, WHITE: 5, FOAM: 6, SKIRT: 8 };
   const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(v => (v + 0.5) / 16);
   const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
@@ -114,16 +114,14 @@
     const r = canvas.parentElement.getBoundingClientRect();
     vw = Math.max(50, Math.round(r.width * dpr)); vh = Math.max(50, Math.round(r.height * dpr));
   }
-  const fitZoom = () => Math.max(1, Math.min(vw / (W1 + 8), vh / (H1 - 6)));
+  const fitZoom = () => Math.min(vw / (W1 + 18), vh / (H1 + 40));
   function setView(x, y, z) {
-    const zmin = Math.max(1, fitZoom() * 0.8);
+    const zmin = fitZoom() * 0.8;
     cam.z = clamp(z, zmin, 48);
     cam.x = clamp(x, 0, W1); cam.y = clamp(y, 10, H1);
   }
   function home() {
-    // landscape: the whole slab; portrait: the city itself fills the width (the rest is a drag away)
-    if (vh > vw * 1.2) setView(300, 186, Math.max(1, Math.round(fitZoom() * 1.65)));
-    else setView(W1 / 2, H1 / 2 + 6, Math.max(1, Math.floor(fitZoom())));
+    setView(W1 / 2, H1 / 2 + 6, fitZoom());
   }
   // One drawing (level 4); levels 2 and 1 are the same picture averaged down for the far views.
   // Use the sharpest copy whose pixels are at least one device pixel and that is not too many pixels to composite.
@@ -178,7 +176,7 @@
   }
 
   // ---- weather state --------------------------------------------------------------------------
-  const SG = 144;                   // light grid: 110 m cells
+  const SG = NC * 2;                   // light grid: 110 m cells
   let wx = null, coverage = 0, anyRain = false, anyFog = false, anyShade = false;
   const shadeG = new Uint8Array(SG * SG), wetG = new Uint8Array(SG * SG), fogShadeG = new Uint8Array(SG * SG);
   const fogNear = new Uint8Array(SG * SG);   // any fog in or next to this cell: lets the fog pass skip clear areas
