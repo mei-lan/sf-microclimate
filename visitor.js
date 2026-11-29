@@ -5,31 +5,79 @@ window.SFVisitor = function({view,neighborhoods}) {
   const pen=actor.querySelector('canvas').getContext('2d');
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');
   const radius=500;
-  let point=null, target=null, cursor=null, held=false, pointer=null, start=null, moved=false, pose=-1;
+  let point=null, target=null, cursor=null, held=false, pointer=null, start=null, moved=false;
   let stopsPromise=null, lastWeather=null, vehicleTick=-1;
-  // Hand-pixelled pale green figure: round head, low-set features, dangling feet.
+  // Native-pixel poses, drawn facing right and mirrored at the crown for the left-facing set.
+  // Each row gives left/right hand and foot endpoints, relative to the corresponding joint.
+  const kicks = [
+    [-6,-6, 6, 2, -5, 5,  4, 6],
+    [-7,-2, 4,-6, -6, 1,  1, 7],
+    [-5, 3, 6,-5, -3, 6,  6, 0],
+    [-2, 5, 7,-1,  1, 7,  6,-2],
+    [-6, 1, 4, 5, -5, 3,  3, 6],
+    [-5,-5, 6, 1, -6,-1,  0, 7],
+  ];
+  const rest = [-1,4, 1,4, -1,5, 1,5];
+  let facing = 1, lastPose = '';
   function sprite(frame) {
-    if (pose===frame) return;
-    pose=frame; pen.clearRect(0,0,32,40);
-    const dot=(x,y,w,h,color)=>{pen.fillStyle=color;pen.fillRect(x,y,w,h);};
-    function oval(cx,cy,rx,ry) {
-      for(let y=Math.floor(cy-ry);y<=cy+ry;y++) for(let x=Math.floor(cx-rx);x<=cx+rx;x++) {
-        const u=(x-cx)/rx,v=(y-cy)/ry, d=u*u+v*v;
-        if (d>1) continue;
-        const light=u*0.6+v*0.65;
-        dot(x,y,1,1,d>.84?'#526749':light>.54?'#b2c79b':light>.20?'#caddb7':light<-.55?'#ecf2df':'#deebd2');
+    const key = facing + '/' + frame;
+    if (key === lastPose) return;
+    lastPose = key;
+    pen.setTransform(1,0,0,1,0,0);
+    pen.clearRect(0,0,28,32);
+    if (facing < 0) pen.setTransform(-1,0,0,1,28,0);
+    const outline='#53694d', shade='#b3c99f', skin='#dcebd0', light='#eef4df', ink='#384b31';
+    function dot(x,y,w,h,color) {
+      pen.fillStyle=color; pen.fillRect(x,y,w,h);
+    }
+    function oval(x,y,rx,ry) {
+      for(let dy=-ry;dy<=ry;dy++) for(let dx=-rx;dx<=rx;dx++) {
+        const d=(dx/rx)**2+(dy/ry)**2;
+        if(d<=1) dot(x+dx,y+dy,1,1,d>.78?outline:dy/ry+dx/rx>.65?shade:dy/ry+dx/rx<-.7?light:skin);
       }
     }
-    const kick=frame===1?2:frame===3?-2:0;
-    oval(13-kick,35,3.6,3.1); oval(20+kick,35+(frame===3?1:0),3.5,3.3);
-    oval(16.4,28.6,7.5,6.5);
-    oval(10.4-kick,29.3,2.8,4); oval(22.2+kick,28.6,2.8,4.1);
-    oval(16.7,13.9,13.9,12.9);
-    dot(9,17,2,2,'#3f5234'); dot(17,16,2,2,'#3f5234');
-    dot(13,18,1,2,'#98a787'); dot(14,20,1,1,'#adb99c');
-    dot(14,22,3,1,'#536044'); dot(13,23,5,1,'#4b583e');
+    function limb(x,y,dx,dy) {
+      const length=Math.max(Math.abs(dx),Math.abs(dy));
+      for(const [width,color] of [[4,outline],[2,skin]]) {
+        for(let i=0;i<=length;i++) {
+          dot(x+Math.round(dx*i/length)-width/2,y+Math.round(dy*i/length)-width/2,width,width,color);
+        }
+      }
+    }
+    const [lx,ly,rx,ry,lfx,lfy,rfx,rfy]=frame<0?rest:kicks[frame];
+    limb(12,23,lfx,lfy); limb(16,23,rfx,rfy);
+    oval(14,21,5,5);
+    limb(10,19,lx,ly); limb(18,19,rx,ry);
+    oval(14,10,9,9);
+    // A three-quarter face: the far eye is narrower, with the nose near the leading cheek.
+    dot(14,11,2,2,ink); dot(20,11,1,2,ink);
+    dot(19,13,2,1,shade); dot(17,15,2,1,ink);
   }
-  sprite(0);
+  sprite(-1);
+
+  // The held canvas is displayed at native resolution. Its crown sits at (14, 2).
+  const gripToGround = 34;
+  let vx=0, vy=0, angle=0, phase=0, sampleTime=0, animationTime=0, animationId=0;
+  let turnX=0, dragDistance=0;
+  function animateHeld(now) {
+    const dt=Math.max(0,Math.min((now-animationTime)/1000,0.05));
+    animationTime=now;
+    // A quick reversal changes the gaze immediately; the body takes a moment to swing through.
+    const decay=Math.exp(-Math.max(0,now-sampleTime-35)/100);
+    const dx=vx*decay, dy=vy*decay;
+    const speed=Math.min(1,Math.hypot(dx,dy)/700);
+    phase+=dt*(7+11*speed);
+    const targetAngle=36*Math.tanh(dx/420)+4*Math.sin(phase*0.85);
+    angle+=(targetAngle-angle)*(1-Math.exp(-13*dt));
+    const stretch=1-0.18*Math.tanh(dy/420);
+    // For reduced motion, change poses only in response to travel and skip the idle squirm.
+    const tilt=reduced.matches?10*Math.tanh(dx/420):angle;
+    const bodyStretch=reduced.matches?1:stretch;
+    actor.firstElementChild.style.transform='rotate('+tilt.toFixed(1)+'deg) scaleY('+bodyStretch.toFixed(3)+')';
+    const pose=reduced.matches?Math.floor(dragDistance/16):Math.floor(phase);
+    sprite(pose%kicks.length);
+    animationId=requestAnimationFrame(animateHeld);
+  }
   const distance=(a,b)=>Math.hypot((a.lat-b.lat)*111130,(a.lon-b.lon)*111320*Math.cos(a.lat*Math.PI/180));
   const clock=d=>d?.toLocaleTimeString('en-US',{timeZone:'America/Los_Angeles',hour:'numeric',minute:'2-digit'});
   function place(el,x,y) { el.style.left=x+'px'; el.style.top=y+'px'; }
@@ -40,16 +88,23 @@ window.SFVisitor = function({view,neighborhoods}) {
   function position() {
     if (held && cursor) {
       target=onMap(cursor.x,cursor.y)?R.landingAt(cursor.x,cursor.y,view().mode):null;
-      place(actor,cursor.x,cursor.y-14);
+      place(actor,cursor.x,cursor.y-gripToGround);
     }
     const p=held?target:point;
     shadow.hidden=!p;
     if (p) {
       const [x,y]=R.llToScreen(p.lat,p.lon,0,view().mode);
+      const level=R.levelFor(R.cam.z);
+      const artPixel=R.cam.z/(level*(devicePixelRatio||1));
+      const busWidth=(level===4?9:level===2?3:1)*artPixel;
+      const pin=Math.max(2,Math.min(8,busWidth));
+      shadow.style.width=pin+'px';
+      shadow.style.height=Math.max(2,pin*0.55)+'px';
+      if (!held) actor.style.setProperty('--standing-size',Math.max(4,Math.min(18,busWidth*1.2))+'px');
       place(shadow,x,y);
-      if (!held) place(actor,x,y+1);
+      if (!held) place(actor,x,y);
     }
-    sprite(held && !reduced.matches?1+Math.floor(performance.now()/145)%3:0);
+
   }
   function update(ms) {
     if (!held && !point) return;
@@ -137,6 +192,9 @@ window.SFVisitor = function({view,neighborhoods}) {
   }
   function finish(drop) {
     if(drop && target) point=target;
+    cancelAnimationFrame(animationId);
+    actor.firstElementChild.style.transform='';
+    sprite(-1);
     held=false; pointer=null; start=null; cursor=null; target=null;
     actor.classList.remove('held','dragging'); actor.classList.toggle('placed',!!point);
     actor.setAttribute('aria-label',point?'Pick up the explorer again':'Pick up the explorer');
@@ -145,12 +203,33 @@ window.SFVisitor = function({view,neighborhoods}) {
     else if(drop) report(point);
     position();
   }
-  function aim(x,y) {cursor={x,y};position();}
+  // cursor is always the intended ground point. A physical drag supplies the crown position.
+  function aim(x,y) {
+    const now=performance.now();
+    if (cursor) {
+      const dx=x-cursor.x, dy=y-cursor.y;
+      if (dx || dy) {
+        dragDistance+=Math.hypot(dx,dy);
+        const dt=Math.max(8,Math.min(100,now-sampleTime));
+        const blend=1-Math.exp(-dt/28);
+        vx+=(1000*dx/dt-vx)*blend;
+        vy+=(1000*dy/dt-vy)*blend;
+        if (Math.sign(dx)!==Math.sign(turnX) && dx) turnX=0;
+        turnX+=dx;
+        if (Math.abs(turnX)>=2) facing=Math.sign(turnX);
+        sampleTime=now;
+      }
+    }
+    cursor={x,y}; position();
+  }
   function lift(x,y) {
+    cancelAnimationFrame(animationId);
+    cursor=null; turnX=0; dragDistance=0; vx=0; vy=0; angle=0; phase=0;
+    animationTime=sampleTime=performance.now();
     held=true; moved=false; card.hidden=true; dock.hidden=false; dock.textContent='Choose a spot';
     actor.classList.add('held'); actor.classList.remove('placed'); actor.focus({preventScroll:true});
     actor.setAttribute('aria-label','Choose a spot with arrow keys, then press Enter to drop');
-    aim(x,y);
+    aim(x,y); animateHeld(animationTime);
   }
   function defaultAim() {
     const [x,y]=point?R.llToScreen(point.lat,point.lon,0,view().mode):[stage.clientWidth/2,stage.clientHeight/2];
@@ -159,13 +238,13 @@ window.SFVisitor = function({view,neighborhoods}) {
   function press(e) {
     if (pointer!==null || e.button!==0) return;
     e.preventDefault();
-    lift(e.clientX,e.clientY); actor.classList.add('dragging'); pointer=e.pointerId; start=[e.clientX,e.clientY];
+    lift(e.clientX,e.clientY+gripToGround); actor.classList.add('dragging'); pointer=e.pointerId; start=[e.clientX,e.clientY];
     e.currentTarget.setPointerCapture(pointer);
   }
   function follow(e) {
     if (e.pointerId!==pointer) return;
     if(Math.hypot(e.clientX-start[0],e.clientY-start[1])>4) moved=true;
-    aim(e.clientX,e.clientY-(e.pointerType==='touch'?26:0));
+    aim(e.clientX,e.clientY+gripToGround);
   }
   function release(e) {
     if (e.pointerId!==pointer) return;
@@ -181,7 +260,9 @@ window.SFVisitor = function({view,neighborhoods}) {
   // Touch users can tap the figure, then tap a destination without dragging.
   for (const type of ['pointerdown','pointermove','pointerup','pointercancel']) stage.addEventListener(type,e=>{
     if (!held || pointer!==null) return;
-    e.preventDefault();e.stopImmediatePropagation();aim(e.clientX,e.clientY);
+    e.preventDefault();e.stopImmediatePropagation();
+    // A hovering mouse carries him by the crown. A second tap selects the tapped ground point.
+    aim(e.clientX,e.clientY+(e.pointerType==='mouse'?gripToGround:0));
     if(type==='pointerup') finish(!!target);
     if(type==='pointercancel') finish(false);
   },true);

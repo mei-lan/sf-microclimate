@@ -74,15 +74,16 @@
   #visitorDock { padding: 11px 11px 11px 44px; color: var(--ink); font: inherit; border: 0; cursor: grab; touch-action: none; }
   #visitor { bottom: 58px; left: 10px; padding: 0; width: 44px; height: 52px; border: 0; color: inherit;
     background: transparent; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; z-index: 3; }
-  #visitor canvas { image-rendering: pixelated; width: 40px; height: 50px; pointer-events: none; transform-origin: 55% 12%; }
-  #visitor.placed, #visitor.held { bottom: auto; transform: translate(-50%,-100%); }
-  #visitor.held { pointer-events: none; cursor: grabbing; }
+  #visitor canvas { position: absolute; left: 50%; bottom: 8px; width: 21px; height: 24px; margin-left: -10.5px;
+    image-rendering: pixelated; pointer-events: none; }
+  #visitor.placed, #visitor.held { bottom: auto; }
+  #visitor.placed { height: 44px; transform: translate(-50%,-50%); }
+  #visitor.placed canvas { bottom: calc(50% - 1px); height: var(--standing-size); width: auto; margin: 0; transform: translateX(-50%); }
+  #visitor.held { pointer-events: none; cursor: grabbing; width: 28px; height: 32px; transform: translate(-14px,-2px); }
+  #visitor.held canvas { inset: 0; margin: 0; width: 28px; height: 32px; transform-origin: 14px 2px; }
   #visitor.dragging { outline: none; }
-  #visitor.held canvas { width: 49px; height: 61px; animation: squirm .54s ease-in-out infinite alternate; }
-  @keyframes squirm { from { transform: translateY(-2px) rotate(-9deg); } to { transform: translateY(1px) rotate(8deg); } }
-  @media (prefers-reduced-motion: reduce) { #visitor.held canvas { animation: none; } }
-  #visitorShadow { width: 22px; height: 7px; border-radius: 50%; background: rgba(26,30,32,.58);
-    box-shadow: 0 0 0 1px #f6f3d8aa; transform: translate(-50%,-50%); pointer-events: none; z-index: 1; }
+  #visitorShadow { border-radius: 50%; background: #292e36; outline: 0.5px solid #f6f3d8bf;
+    transform: translate(-50%,-50%); pointer-events: none; z-index: 1; }
   #visitorCard { box-sizing: border-box; width: min(350px,calc(100vw - 114px)); max-height: min(32vh,260px); overflow: auto;
     padding: 9px 12px; font-size: 12px; z-index: 2; }
   #visitorCard h2 { margin: 2px 0; font-size: 15px; padding-right: 18px; }
@@ -105,7 +106,7 @@
 <div id="stage"><canvas id="map"></canvas><div id="labels"></div><div id="tip"></div></div>
 <span id="visitorShadow" hidden></span>
 <button id="visitorDock" class="card" tabindex="-1" aria-hidden="true">Drag to explore</button>
-<button id="visitor" aria-label="Pick up the explorer" title="Drag onto the map, or tap and choose a spot"><canvas width="32" height="40"></canvas></button>
+<button id="visitor" aria-label="Pick up the explorer" title="Drag onto the map, or tap and choose a spot"><canvas width="28" height="32"></canvas></button>
 <section id="visitorCard" class="card" aria-label="Selected location" hidden>
   <button type="button" id="visitorClose" aria-label="Put the explorer away">×</button>
   <h2 id="visitorPlace"></h2><div id="visitorCondition"></div><p id="visitorCoord"></p>
@@ -147,7 +148,7 @@
 <script src="transit.js?v=239ae9556677"></script>
 <script src="routes.js?v=239ae9556677"></script>
 <script src="render.js?v=b3cb1bd0f21b"></script>
-<script src="visitor.js?v=2109a3efdc76"></script>
+<script src="visitor.js?v=3e53b1c029f3"></script>
 <script src="app.js?v=45dc2823f785"></script>
 </body>
 </html>
