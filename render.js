@@ -92,7 +92,6 @@
     }
     L1 = { base, meta };
     buildPuffs();
-    buildSlots();
   }
 
   // ---- geometry ------------------------------------------------------------------
@@ -216,6 +215,7 @@
   function setWeather(w) {
     w = Object.assign({}, w, { fog: soften(despeckle(w.fog, 10)), cloud: despeckle(w.cloud, 12, 0.5, 0.3) });
     wx = w;
+    updateCloudLayer(w);
     let sum = 0, grey = 0;
     anyRain = anyFog = false;
     for (let k = 0; k < WG * WG; k++) {
@@ -465,61 +465,54 @@
   }
 
   // ---- clouds and rain ----------------------------------------------------------------------------------------
-  const CLOUDS = [
-    ["............WWWWWW................", "..........WWWWWWWWWW......WWWW....", ".......WWWWWWWWWWWWWW...WWWWWWWW..",
-     ".....WWWWWWWWWWWWWWWWWWWWWWWWWWWW.", "...WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", ".WWWWWWWLLWWWWWWWWWWWWLLWWWWWWWWWW",
-     "WWWWWLLLLLLWWWWWWWLLLLLLLWWWWWLLLW", "WLLLLLLLLLLLLWWLLLLLLLLLLLLLLLLLL.", ".LLLLLSSSLLLLLLLLLLSSSSLLLLLLSSL..",
-     "..SSSSSSSSSSLLLSSSSSSSSSSSLSSSS...", "....SSSSSSSSSSSSSSSSSSSSSSSSS.....", ".......SSSSSS.....SSSSSSS........."],
-    [".......WWWWW............", ".....WWWWWWWWW....WWW...", "...WWWWWWWWWWWWWWWWWWW..", ".WWWWWWWWWWWWWWWWWWWWWW.",
-     "WWWWWLLWWWWWWWWLLLWWWWWW", "WLLLLLLLLWWWLLLLLLLLWLLL", ".LLLSSSLLLLLLLSSSSLLLLL.", "..SSSSSSSSLLSSSSSSSSSS..",
-     ".....SSSSSSSSSSSSS......"],
-    ["..........WWWWWW............", "...WWW..WWWWWWWWWW..........", ".WWWWWWWWWWWWWWWWWWW..WWWW..", "WWWWWWWWWWWWWWWWWWWWWWWWWWW.",
-     "WWWLLWWWWWWWWWLLWWWWWWWWWWWW", "WLLLLLLWWWLLLLLLLLWWWLLLLLLW", ".LLLLLLLLLLLLSSSLLLLLLLLSSL.", "..SSSLLLSSSSSSSSSSSLLSSSSS..",
-     "....SSSSSSS....SSSSSSSS....."],
-  ];
-  for (const c of CLOUDS.slice()) CLOUDS.push(c.map(r => r.split('').reverse().join('')));
-  const ALT = 28;
-  let slots;
-  function buildSlots() {
-    slots = [];
-    for (let v = 8; v < NC - 2; v += 15) for (let u = 8; u < NC - 2; u += 15) {
-      slots.push({ u: u + hash(u, v, 1) * 10, v: v + hash(u, v, 2) * 10, th: 0.42 + hash(u, v, 3) * 0.36,
-                   kind: Math.floor(hash(u, v, 4) * CLOUDS.length), bob: hash(u, v, 6) * 6.28 });
-    }
-    slots.sort((p, q) => (p.u + p.v) - (q.u + q.v));
+  const ALT = 28;                   // display height above the ground, in level-1 pixels
+  const cloudLayer = document.createElement('canvas');
+  cloudLayer.width = cloudLayer.height = SG;
+  const cloudCtx = cloudLayer.getContext('2d');
+  let hasCloudLayer = false;
+
+  function cloudTexture(u, v) {
+    // Stretch the grain along the sheet. It changes the light on the cloud, never its footprint.
+    const x = (u + 0.35 * v) / 12, y = (v - 0.35 * u) / 2.6;
+    const i = Math.floor(x), j = Math.floor(y);
+    const fx = smooth(0, 1, x - i), fy = smooth(0, 1, y - j);
+    return lerp(lerp(hash(i, j, 61), hash(i + 1, j, 61), fx),
+                lerp(hash(i, j + 1, 61), hash(i + 1, j + 1, 61), fx), fy);
   }
-  function blit(out, rows, x0, y0, pal, sc) {
-    sc = sc || 1;
-    for (let r = 0; r < rows.length * sc; r++) {
-      const y = y0 + r, row = rows[(r / sc) | 0];
-      if (y < 0 || y >= bh) continue;
-      for (let c = 0; c < row.length * sc; c++) {
-        const ch = row[(c / sc) | 0], x = x0 + c;
-        if (ch === '.' || ch === ' ' || x < 0 || x >= bw) continue;
-        const col = pal[ch], o = (y * bw + x) * 4;
-        out[o] = col[0]; out[o + 1] = col[1]; out[o + 2] = col[2];
-      }
+
+  // Build the cloud sheet in geographic coordinates when a new weather grid arrives.
+  // Opacity follows the classified cloud field, including thin cirrus below the "cloudy" threshold.
+  // Where infrared is available, colder tops brighten the sheet even where that field saturates.
+  function updateCloudLayer(w) {
+    hasCloudLayer = w.cloud.some(value => value > 0);
+    if (!hasCloudLayer) return;
+    const pixels = cloudCtx.createImageData(SG, SG);
+    const ir = w.raw && w.raw.T13;
+    for (let j = 0; j < SG; j++) for (let i = 0; i < SG; i++) {
+      const u = (i + 0.5) * NC / SG, v = (j + 0.5) * NC / SG;
+      const cloud = sampleGrid(w.cloud, u, v);
+      const cold = ir ? smooth(12, 58, w.Ts - sampleGrid(ir, u, v)) : cloud;
+      const edge = Math.min(i + 0.5, j + 0.5, SG - i - 0.5, SG - j - 0.5);
+      const grain = cloudTexture(u, v);
+      const k = (j * SG + i) * 4;
+      pixels.data[k]     = 172 + 72 * cold;
+      pixels.data[k + 1] = 184 + 64 * cold;
+      pixels.data[k + 2] = 204 + 48 * cold;
+      pixels.data[k + 3] = 255 * cloud * (0.32 + 0.42 * cold + 0.20 * grain) * smooth(0, 5 + 3 * grain, edge);
     }
+    cloudCtx.putImageData(pixels, 0, 0);
   }
-  function drawClouds(out, g, t) {
-    if (!wx) return;
-    const sc = S === 4 ? 2 : 1;
-    const m = g.mul, k = v => [v[0] * lerp(1, m[0], 0.8), v[1] * lerp(1, m[1], 0.8), v[2] * lerp(1, m[2], 0.8)];
-    const pale = { W: k([236, 240, 246]), L: k([212, 220, 231]), S: k([184, 195, 211]) };
-    const grey = { W: k([176, 184, 199]), L: k([148, 157, 175]), S: k([116, 126, 147]) };
-    const eye = k([70, 78, 104]), cheek = [240, 160, 170];
-    for (const s of slots) {
-      const c = sampleGrid(wx.cloud, s.u, s.v), r = sampleGrid(wx.rain, s.u, s.v);
-      if (c < 0.5 || c <= s.th) continue;
-      const [gx, gy] = groundXY(s.u, s.v);
-      const cy = Math.round((gy - ALT) * S) - ay0, cx = Math.round(gx * S) + Math.round(Math.sin(t * 0.2 + s.bob) * 2) * sc - ax0;
-      for (const [n, dx, dy] of [[0, -15, -7], [1, 13, -5], [2, -2, 0]]) {
-        const rows = CLOUDS[(s.kind + n) % CLOUDS.length];
-        blit(out, rows, cx + (dx - (rows[0].length >> 1)) * sc, cy + (dy - rows.length) * sc, r > 0.05 ? grey : pale, sc);
-      }
-      // the front puff gets a small face
-      blit(out, r > 0.05 ? [".e...e.", ".e...e.", "c.....c", "..mmm.."] : [".e...e.", ".e...e.", "c.mmm.c"], cx - 5 * sc, cy - 7 * sc, { e: eye, m: eye, c: cheek }, sc);
-    }
+
+  function drawClouds(g) {
+    if (!hasCloudLayer) return;
+    // Project the sheet with the same axes and camera as the ground. Leave enough
+    // transmission at street zoom to follow transit through the overhead cloud.
+    const step = NC * S / SG;
+    ctx.save();
+    ctx.setTransform(4 * step, 2 * step, -4 * step, 2 * step, OX1 * S - ax0, (TOP1 - ALT) * S - ay0);
+    ctx.globalAlpha = lerp(0.53, 0.83, g.day) * lerp(1, 0.68, smooth(3, 14, cam.z));
+    ctx.drawImage(cloudLayer, 0, 0);
+    ctx.restore();
   }
   function drawRain(out, g, t) {
     if (!wx || !anyRain) return;
@@ -723,8 +716,8 @@
     drawFog(out, g, tSec);
     drawRain(out, g, tSec);
     drawVehicles(out, g, Date.now());
-    drawClouds(out, g, tSec);
     ctx.putImageData(img, 0, 0);
+    drawClouds(g);
     const st = canvas.style;
     st.width = (bw * artPx / dpr) + 'px'; st.height = (bh * artPx / dpr) + 'px';
     st.transform = `translate(${((ax0 - fx) * artPx / dpr).toFixed(2)}px,${((ay0 - fy) * artPx / dpr).toFixed(2)}px)`;
