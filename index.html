@@ -31,8 +31,6 @@
   #timeline { margin-top: 8px; }
   #goLive[aria-pressed="true"] { background: var(--ink); color: var(--card); }
   #historyStatus { min-height: 1.35em; }
-  #zoom { position: fixed; right: 10px; bottom: 54px; display: grid; grid-template-columns: repeat(2, 44px); }
-  #zoom button { height: 40px; font: bold 20px monospace; border: 0; background: transparent; color: inherit; cursor: pointer; }
   #transport { display: grid; grid-template-columns: 54px minmax(0,1fr) 54px 51px; align-items: center; gap: 8px; }
   #speed { width: 100%; height: 30px; color: var(--ink); background: var(--card); border: 1px solid var(--soft); border-radius: 5px; font: inherit; cursor: pointer; }
   #speed option { color: #1d2a3a; background: white; }
@@ -61,19 +59,19 @@
   #credits { position: fixed; right: 10px; bottom: 52px; max-width: min(360px, calc(100vw - 44px)); margin: 0; padding: 8px 12px;
              font-size: 12px; display: none; }
   #credits.open { display: block; }
-  #credits.open + #zoom { visibility: hidden; }
   #credits a { color: inherit; }
   @media (max-width: 700px) {
     header { padding: 6px 9px 7px; } #summary { font-size: 13px; }
   }
-  header.card {
+  .control-panel {
     --paper: #fff4d6; --panelInk: #283c47; --panelEdge: #324c58; --band: #426c77; --bandInk: #fff4d6;
     --tile: #f4dfb1; --shine: #fff9e7; --shade: #b89969; --active: #9ed6bd;
     background: var(--paper); color: var(--panelInk); border: 0; border-radius: 0; backdrop-filter: none;
     box-shadow: -2px 0 var(--panelEdge), 2px 0 var(--panelEdge), 0 -2px var(--panelEdge), 0 2px var(--panelEdge), 3px 4px #18262c6b;
-    padding: 0 10px 8px; z-index: 2;
+    z-index: 2;
   }
-  body.dark header {
+  header.control-panel { padding: 0 10px 8px; }
+  body.dark .control-panel {
     --paper: #242f48; --panelInk: #edf0e4; --panelEdge: #657794; --band: #354963; --bandInk: #fff0c4;
     --tile: #35435c; --shine: #657692; --shade: #182438; --active: #507769;
   }
@@ -83,11 +81,11 @@
     image-rendering: pixelated; overflow: hidden; color: transparent; white-space: nowrap; }
   header #now, header #scanLegend { color: var(--panelInk); font-size: 12px; }
   header .views {gap: 6px}
-  header .view-button, header #transport button, header #speed {
+  header .view-button, header #transport button, header #speed, #zoom button {
     border: 1px solid var(--panelEdge); border-radius: 0; background: var(--tile); color: var(--panelInk);
     box-shadow: inset 1px 1px var(--shine), inset -2px -2px var(--shade); font: bold 12px/1.25 ui-monospace, monospace;
     padding: 5px 8px; cursor: pointer; }
-  header .view-button[aria-pressed="true"], header #goLive[aria-pressed="true"] {
+  header .view-button[aria-pressed="true"], header #goLive[aria-pressed="true"], #zoom button:active {
     background: var(--active); color: var(--panelInk); box-shadow: inset 2px 2px var(--shade); }
   header #speed { padding: 2px; height: 28px; }
   header #speed option { background: var(--paper); color: var(--panelInk); }
@@ -97,10 +95,15 @@
   header #scrub::-webkit-slider-thumb { appearance: none; width: 12px; height: 17px; margin-top: -6px; background: var(--active);
     border: 2px solid var(--panelEdge); border-radius: 0; box-shadow: inset 1px 1px var(--shine); }
   header #scrub::-moz-range-thumb { width: 9px; height: 14px; background: var(--active); border: 2px solid var(--panelEdge); border-radius: 0; }
-  header :focus-visible { outline: 2px solid #d98d38; outline-offset: 2px; }
+  header :focus-visible, #zoom :focus-visible { outline: 2px solid #d98d38; outline-offset: 2px; }
   header .readout { height: 3.4em; }
   @media (max-width: 560px) {
     header .view-button { padding: 5px 6px; }
+  }
+  #zoom { position: fixed; top: 10px; right: 10px; display: flex; gap: 4px; padding: 3px; }
+  #zoom button { width: 44px; height: 44px; padding: 0; font-size: 20px; }
+  @media (max-width: 570px) {
+    header.control-panel:has(#mapPanel[open]) { top: 70px; }
   }
   #mapPanel > summary { min-height: 44px; box-sizing: border-box; list-style: none; cursor: pointer; }
   #mapPanel > summary::-webkit-details-marker { display: none; }
@@ -140,16 +143,16 @@
 </div>
 <script async src="loading.js?v=4e51987b978c"></script>
 <div id="stage"><canvas id="map"></canvas></div>
-<header class="card">
+<header class="card control-panel">
   <details id="mapPanel" open>
   <summary class="heading" aria-label="San Francisco map controls"><h1>San Francisco</h1></summary>
   <div class="observationHeading"><p id="now">&nbsp;</p><span class="views"><button class="view-button" type="button" id="satellite" aria-controls="map" aria-pressed="false" hidden>Satellite</button><button class="view-button" type="button" id="radar" aria-controls="map" aria-pressed="false" hidden>Radar</button></span></div>
-  <section id="timeline" aria-label="Weather history for the last hour">
+  <section id="timeline" aria-label="Weather history for the last 24 hours">
     <div id="transport"><button type="button" id="play" disabled>Play</button>
       <input id="scrub" type="range" aria-label="Observation time" aria-keyshortcuts="ArrowLeft ArrowRight" min="0" max="0" value="0" disabled>
       <select id="speed" aria-label="Playback speed"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="24">24×</option></select>
       <button type="button" id="goLive" aria-pressed="true">Live</button></div>
-    <div class="timeMeta"><p id="historyStatus">Last hour · loading observations…</p>
+    <div class="timeMeta"><p id="historyStatus">Last 24 hours · loading observations…</p>
     <details id="files" hidden><summary>Source files</summary><div id="fileLinks"><div id="weatherFiles"></div><a href="https://cdip.ucsd.edu/m/products/sea_swell/?stn=142p1" target="_blank" rel="noopener">San Francisco Bar buoy</a><span id="swellReading"></span></div></details></div>
   </section>
   <div class="readout"><p id="summary"></p>
@@ -180,7 +183,7 @@
   <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Mapzen terrain tiles</a>. Fog and sun from NOAA GOES-18 scan files; rain from NOAA MRMS radar. Transit positions and Muni route lines from 511 SF Bay via Catenary Maps.
   Stop locations and routes from agency GTFS feeds via <a href="https://mobilitydatabase.org/">Mobility Database</a> and 511 via Catenary.
   Recent satellite files are read with <a href="https://github.com/usnistgov/h5wasm">NIST h5wasm</a>. Water glints follow <a href="https://tidesandcurrents.noaa.gov/noaacurrents/predictions.html?id=SFB1203_18">NOAA tidal-current predictions</a> interpolated between stations for the displayed time. Motion is exaggerated. Ocean Beach breakers follow the period and direction of swell measured by the <a href="https://cdip.ucsd.edu/m/products/sea_swell/?stn=142p1">Scripps San Francisco Bar buoy</a>. Crest spacing and nearshore bending are approximate. The fog layer requires a liquid cloud top at or below 1,500 m above sea level and a matching infrared or daylight signal. The map draws low clouds at an assumed height over the terrain.</p>
-<div id="zoom" class="card" role="group" aria-label="Map zoom"><button id="zoomOut" aria-label="Zoom out">−</button><button id="zoomIn" aria-label="Zoom in">+</button></div>
+<div id="zoom" class="control-panel" role="group" aria-label="Map zoom"><button id="zoomOut" aria-label="Zoom out">−</button><button id="zoomIn" aria-label="Zoom in">+</button></div>
 <footer>
   <span id="src" class="card">&nbsp;</span>
   <span id="scenes" class="card"><button id="creditsBtn">Credits</button></span>
@@ -191,13 +194,13 @@
 <script src="luts.js?v=239ae9556677"></script>
 <script src="replay.js?v=17d79d58fadd"></script>
 <script src="replay-rain.js?v=239ae9556677"></script>
-<script src="recent-scans.js?v=b388869eae7b"></script>
+<script src="recent-scans.js?v=d2d1c455e44b"></script>
 <script src="weather.js?v=dcafe8479003"></script>
 <script src="transit.js?v=239ae9556677"></script>
 <script src="routes.js?v=239ae9556677"></script>
 <script src="currents.js?v=210f1dd52e79"></script>
 <script src="swell.js?v=c3652e85fc1e"></script>
 <script src="render.js?v=1e3adce9eac6"></script>
-<script src="app.js?v=d4307bb47638"></script>
+<script src="app.js?v=0f3c40ca14c3"></script>
 </body>
 </html>

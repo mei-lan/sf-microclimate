@@ -94,6 +94,23 @@ window.SFRECENT = (() => {
     }
     return temperatures;
   }
+  // Bridge archive delays beyond the rapid feed with five-minute regional scans.
+  const regionalHours = new Map();
+  async function regionalHour(hour) {
+    if (!regionalHours.has(hour)) {
+      const batch = Promise.all([catalog(hour,'conus'), radarCatalog(hour).catch(()=>[])])
+        .then(([refs,echoes]) => {
+          echoes.sort((a,b) => b.ms-a.ms);
+          return refs.map(ref => {
+            const echo = echoes.find(r => r.ms <= ref.ms && ref.ms-r.ms <= 6*MIN);
+            return echo ? {...ref, radar:new Date(echo.ms).toISOString(), mrms:echo.key} : ref;
+          });
+        }).catch(error => { regionalHours.delete(hour); throw error; });
+      regionalHours.set(hour,batch);
+    }
+    return regionalHours.get(hour);
+  }
+
   async function list(after,live,onNewest) {
     const end=+live.tSat, start=Math.max(after,end-HOUR);
     if (!Number.isFinite(end) || end-start<25000) return [];
@@ -128,6 +145,14 @@ window.SFRECENT = (() => {
       if (!announced && result.length >= 2) {
         onNewest?.([...result].sort((a,b) => a.ms-b.ms));
         announced = true;
+      }
+    }
+    if (after && after < start) {
+      const oldest = Math.max(after,end-24*HOUR);
+      for (const hour of regionalHours.keys()) if (hour+HOUR <= oldest) regionalHours.delete(hour);
+      for (let hour=Math.floor(oldest/HOUR)*HOUR; hour<=start; hour+=HOUR) {
+        const refs = await regionalHour(hour).catch(()=>[]);
+        result.push(...refs.filter(ref => ref.ms > oldest && ref.ms <= start));
       }
     }
     return result.sort((a,b)=>a.ms-b.ms);

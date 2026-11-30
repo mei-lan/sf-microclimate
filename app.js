@@ -277,8 +277,9 @@
   }
 
   const dataRoot = 'https://raw.githubusercontent.com/mei-lan/sf-microclimate/weather-history/';
+  const historyWindow = 24 * 60 * 60000;
   const hourCache = new Map();
-  let timelineLabel = 'Last hour', originScan = 0, originClock = 0;
+  let timelineLabel = 'Last 24 hours', originScan = 0, originClock = 0;
   const minuteDuration = 450;
   const speed = () => Number($('speed').value);
 
@@ -292,9 +293,19 @@
     if (!hourCache.has(ref.path)) {
       const promise = readJSON(ref.path).catch(error => { hourCache.delete(ref.path); throw error; });
       hourCache.set(ref.path, promise);
-      if (hourCache.size > 4) hourCache.delete(hourCache.keys().next().value);
     }
     return hourCache.get(ref.path);
+  }
+
+  // Keep compressed observations for the day. Decode images only as playback needs them.
+  async function preloadHours() {
+    await firstRefresh;
+    const start = Date.now() - historyWindow;
+    const paths = new Set(published.filter(ref => ref.path && ref.ms >= start).map(ref => ref.path));
+    for (const path of hourCache.keys()) if (!paths.has(path)) hourCache.delete(path);
+    for (const path of [...paths].reverse()) {
+      try { await readHour({path}); } catch (_) { /* Retry on selection or the next archive refresh. */ }
+    }
   }
 
   async function observation(ref) {
@@ -418,7 +429,7 @@
     // The archive can catch up to (or pass) the live scan. Reserve the
     // live slider position for its scan, so Left always goes back in time.
     const cutoff = liveFrame?.tSat ? +liveFrame.tSat - 1000 : Infinity;
-    const now = Date.now(), start = now - 60 * 60000;
+    const now = Date.now(), start = now - historyWindow;
     const nextFrames = published.concat(recent.filter(f => f.ms > end)).filter(f => {
       const observed = Date.parse(f.sat || f.slot);
       return f.ms >= start && f.ms <= now && observed >= start && observed < cutoff;
@@ -426,7 +437,7 @@
     if (!nextFrames.length) {
       if (selected) return;
       frames = [];
-      if (published.length) $('historyStatus').textContent = 'No observations from the last hour';
+      if (published.length) $('historyStatus').textContent = 'No observations from the last 24 hours';
       $('scrub').max = $('scrub').value = 0;
       $('scrub').setAttribute('aria-valuetext', 'Live');
       $('scrub').disabled = $('play').disabled = true;
@@ -443,7 +454,7 @@
     }
     frames = nextFrames;
     const rapid=frames.some(isRapid), regional=frames.some(f=>!isRapid(f));
-    timelineLabel = 'Last hour · '+(rapid && regional?'1–5':rapid?'1':'5')+' min scans';
+    timelineLabel = 'Last 24 hours · '+(rapid && regional?'1–5':rapid?'1':'5')+' min scans';
     const lag = liveFrame?.tSat - frames.at(-1).ms;
     if (lag>6*60000) timelineLabel = 'History through '+scanTime.format(new Date(frames.at(-1).ms));
     $('scrub').max = frames.length;
@@ -473,7 +484,7 @@
       useRecent(refs, true);
     }).catch(() => { updateTimeline(); preloadPrevious(live); }).finally(() => {
       recentJob = null;
-      if (!historyOpen && +liveFrame.tSat !== +live.tSat) refreshRecent();
+      if (!historyOpen && (+liveFrame.tSat !== +live.tSat || after !== (published.at(-1)?.ms || 0))) refreshRecent();
     });
     return recentJob;
   }
@@ -514,6 +525,7 @@
       const merged = [...fine, ...fallback].sort((a,b) => a.ms - b.ms);
       if (!merged.length) throw new Error('No archived scans');
       published = merged;
+      preloadHours();
       updateTimeline(true);
       if (liveFrame?.tSat - frames.at(-1)?.ms <= 75000) preloadPrevious(liveFrame);
       refreshRecent();
@@ -582,5 +594,5 @@
     return false;
   });
   // Start the NOAA request alongside the overview tiles.
-  refresh();
+  const firstRefresh = refresh();
 })();

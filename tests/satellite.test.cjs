@@ -8,9 +8,9 @@ const now = Date.parse('2026-11-29T07:45:59Z');
 
 // Exercise catalog selection without depending on the weather at test time.
 function catalogFixture(entries, unavailable = [], products = []) {
-  const keys = entries.flatMap(([sector,start,bands = ['02','07','13']]) => {
+  const keys = entries.flatMap(([sector,start,bands = ['02','07','13'],hour = '07']) => {
     const product = sector === 'C' ? 'CMIPC' : 'CMIPM';
-    return bands.map(b => 'ABI-L2-'+product+'/2026/333/07/OR_ABI-L2-CMIP'+sector+'-M6C'+b+'_G18_s202633307'+start+'_e.nc');
+    return bands.map(b => 'ABI-L2-'+product+'/2026/333/'+hour+'/OR_ABI-L2-CMIP'+sector+'-M6C'+b+'_G18_s2026333'+hour+start+'_e.nc');
   });
   for (const [sector,start,product] of products) {
     const type=sector==='C' ? 'C' : 'M';
@@ -91,4 +91,14 @@ test('recent history announces the newest verified scans before the rest of the 
   assert.equal(early.length, 6);
   assert.equal(all.length, 12);
   assert.deepEqual(early.map(f => f.sat), Array.from(all.slice(-6), f => f.sat));
+});
+
+
+test('regional scans fill an archive gap older than the rapid hour', async () => {
+  const reader = catalogFixture([['C','11170',undefined,'05'],['M1','43258'],['M1','45258']]);
+  const scans = await reader.list(Date.parse('2026-11-29T05:10:00Z'),
+    {tSat:new Date(now),sector:'mesoscale-1'});
+  assert.deepEqual(Array.from(scans,ref=>ref.sat),[
+    '2026-11-29T05:11:17.000Z','2026-11-29T07:43:25.000Z','2026-11-29T07:45:25.000Z',
+  ]);
 });

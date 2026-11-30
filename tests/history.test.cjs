@@ -13,8 +13,9 @@ const deferred = () => {
 const stamp = minute => new Date(Date.UTC(2026, 10, 29, 20, minute)).toISOString();
 const ref = minute => ({slot:stamp(minute), sat:stamp(minute), ms:Date.parse(stamp(minute)), goes:[]});
 
-function fixture(initMap = async () => {}, archive = [ref(0),ref(1)]) {
+function fixture(initMap = async () => {}, archive = [ref(0),ref(1)], rapid = []) {
   const recent = deferred(), reads = new Map(), controls = new Map(), events = {};
+  const archiveRequests = [];
   let announceNewest;
   function control(id) {
     if (!controls.has(id)) controls.set(id, {
@@ -41,10 +42,15 @@ function fixture(initMap = async () => {}, archive = [ref(0),ref(1)]) {
   }, SFRECENT:{list:(_after, _live, callback) => { announceNewest = callback; return recent.promise; }, maxAge:() => Infinity},
   Date:class extends Date { static now() { return Date.parse(stamp(12)); } },
   URLSearchParams, location:{search:''}, fetch:async url => ({
-    ok:true, json:async () => url.includes('coast') ? {version:2, frames:archive} : {},
+    ok:true, json:async () => {
+      if (url.includes('coast')) return {version:2, frames:archive};
+      if (url.includes('index.json')) return {version:1, hours:rapid};
+      archiveRequests.push(url);
+      return {frames:{}, echoes:{}};
+    },
   }), requestAnimationFrame() {}, setInterval() {}, clearTimeout() {}, setTimeout() {}});
   function key(key) { events.keydown({key, target:control('map'), preventDefault() {}}); }
-  return {window, control, recent, reads, key,
+  return {window, control, recent, reads, key, archiveRequests,
     finish:minute => reads.get(stamp(minute)).resolve(),
     announce:() => announceNewest([ref(8), ref(9)]),
     populate:() => recent.resolve([ref(6),ref(7),ref(8),ref(9)]),
@@ -123,23 +129,23 @@ test('a failed overview releases the loader and shows the map retry message', as
   assert.equal(f.window.SFSTATE, undefined);
 });
 
-test('history includes the hour boundary and excludes older scans even when their display slot is newer', async () => {
-  const f = fixture(undefined, [ref(-49), ref(-48), {...ref(-47), sat:stamp(-49)}, ref(0), ref(10)]);
+test('history includes the 24-hour boundary and excludes older scans even when their display slot is newer', async () => {
+  const f = fixture(undefined, [ref(-1429), ref(-1428), {...ref(-1427), sat:stamp(-1429)}, ref(0), ref(10)]);
   await settle();
   const scrub = f.control('scrub');
   assert.equal(Number(scrub.max), 2);
-  assert.match(f.control('historyStatus').textContent, /Last hour|History through/);
+  assert.match(f.control('historyStatus').textContent, /Last 24 hours|History through/);
   scrub.value = 0;
   scrub.oninput();
   await settle();
-  assert.ok(f.reads.has(stamp(-48)));
-  f.finish(-48);
+  assert.ok(f.reads.has(stamp(-1428)));
+  f.finish(-1428);
   await settle();
-  assert.equal(f.window.SFSTATE.tSat.toISOString(), stamp(-48));
+  assert.equal(f.window.SFSTATE.tSat.toISOString(), stamp(-1428));
 });
 
 test('an old archive leaves playback disabled until recent scans arrive', async () => {
-  const f = fixture(undefined, [ref(-500), ref(-49)]);
+  const f = fixture(undefined, [ref(-1700), ref(-1429)]);
   await settle();
   assert.ok(f.control('play').disabled);
   assert.equal(Number(f.control('scrub').max), 0);
@@ -147,4 +153,20 @@ test('an old archive leaves playback disabled until recent scans arrive', async 
   await settle();
   assert.equal(f.control('play').disabled, false);
   assert.equal(Number(f.control('scrub').max), 4);
+});
+
+
+test('preloads every archived hour in the day after the live map is ready', async () => {
+  const gate = deferred();
+  const hours = Array.from({length:25}, (_,i) => ({
+    hour:'hour'+i, version:'v1', slots:[stamp(5-i*60)],
+  }));
+  const f = fixture(() => gate.promise, [], hours);
+  await settle();
+  assert.equal(f.archiveRequests.length, 0);
+  gate.resolve();
+  await settle();
+  assert.ok(f.window.SFSTATE.live);
+  assert.deepEqual(f.archiveRequests.map(url => url.split('/').pop()).sort(),
+    hours.slice(0,24).map(h => h.hour+'.json?v=v1').sort());
 });
