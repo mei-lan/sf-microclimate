@@ -1,26 +1,9 @@
-/* Page glue: camera gestures, labels, live refresh and the preview scenes. */
+/* Page glue: camera gestures, live refresh and the preview scenes. */
 (function () {
   'use strict';
   const R = window.SFRENDER, WX = window.SFWX, T = window.SFTRANSIT;
   const $ = id => document.getElementById(id);
   const canvas = $('map'), stage = $('stage');
-
-  const HOODS = [   // west to east
-    ['Ocean Beach', 37.760, -122.509], ['Outer Sunset', 37.755, -122.494], ['Outer Richmond', 37.778, -122.494],
-    ['Lake Merced', 37.724, -122.490], ['Golden Gate Bridge', 37.8199, -122.4783], ['Inner Sunset', 37.762, -122.468],
-    ['Inner Richmond', 37.780, -122.465], ['Presidio', 37.798, -122.466], ['West Portal', 37.740, -122.466],
-    ['Twin Peaks', 37.752, -122.447], ['Haight', 37.770, -122.446], ['Marina', 37.803, -122.437],
-    ['Castro', 37.761, -122.435], ['Pacific Heights', 37.792, -122.435], ['Noe Valley', 37.750, -122.433],
-    ['Excelsior', 37.722, -122.432], ['Mission', 37.760, -122.415], ['Bernal Heights', 37.741, -122.415],
-    ['North Beach', 37.801, -122.409], ['SoMa', 37.778, -122.405], ['Downtown', 37.794, -122.400],
-    ['Potrero Hill', 37.760, -122.398], ['Bayview', 37.730, -122.390], ['Dogpatch', 37.760, -122.389],
-    ['Treasure Island', 37.823, -122.371],
-  ];
-  // the few names shown on the whole-city view; zoomed in, every neighbourhood is named
-  const WIDE = [['Pacific Ocean', 37.765, -122.583], ['Ocean Beach', 37.758, -122.510], ['Sunset', 37.753, -122.490], ['Richmond', 37.779, -122.490], ['Downtown', 37.783, -122.397],
-    ['Mission', 37.757, -122.418], ['Bayview', 37.730, -122.388]];
-  const WORD = { fog: 'Low cloud or fog', rain: 'Rain', cloudy: 'Cloudy', thin: 'Thin cloud', sun: 'Sun', clear: 'Clear' };
-  const KIND = { bus: 'bus', trolley: 'trolleybus', lrv: 'Muni Metro', streetcar: 'streetcar', cablecar: 'cable car', other: 'ferry or train' };
 
   const params = new URLSearchParams(location.search);
   let scene = params.get('scene') || '';
@@ -53,7 +36,6 @@
   let elev = 0, current = null, liveFrame = null, mode = '';
   let stepsBeforeLive = 0;
   let historyOpen = false, frames = [], frameIndex = 0, generation = 0, timer = 0, playing = false;
-  const visitor=window.SFVisitor({view:()=>({w:current,elev,mode}),neighborhoods:HOODS});
   const decoded = new Map();
   const scanTime = new Intl.DateTimeFormat('en-US', {
     timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric',
@@ -160,34 +142,6 @@
     } catch (e) { /* keep the last scan */ }
   }
 
-  // ---- labels on the map --------------------------------------------------------------------
-  const labelEls = [];
-  function makeLabels() {
-    for (const [set, list] of [['wide', WIDE], ['near', HOODS]]) {
-      for (const [name, lat, lon] of list) {
-        const el = document.createElement('span');
-        el.textContent = name;
-        $('labels').appendChild(el);
-        labelEls.push({ el, lat, lon, set });
-      }
-    }
-  }
-  function placeLabels() {
-    const near = R.cam.z >= 5, w = stage.clientWidth, h = stage.clientHeight;
-    const occupied = [];
-    for (const l of labelEls) {
-      const [x, y] = R.llToScreen(l.lat, l.lon, l.el.textContent === 'Golden Gate Bridge' ? 30 : near ? 4 : 12, mode);
-      let show = (l.set === 'near') === near && x > 30 && y > 20 && x < w - 30 && y < h - 20;
-      if (show && !near) {
-        const halfWidth = 5 + l.el.textContent.length * 3.5;
-        show = !occupied.some(box => Math.abs(y-box.y) < 16 && Math.abs(x-box.x) < halfWidth + box.halfWidth);
-        if (show) occupied.push({x, y, halfWidth});
-      }
-      l.el.style.display = show ? '' : 'none';
-      if (show) { l.el.style.left = x.toFixed(1) + 'px'; l.el.style.top = y.toFixed(1) + 'px'; }
-    }
-  }
-
   // ---- frame loop ---------------------------------------------------------------------------
   let last = 0, lastInput = 0, lastSkyKey = '';
   let shownSwell;
@@ -204,8 +158,6 @@
         ? 'Swell from '+Math.round(shownSwell.from)+'° · '+shownSwell.period.toFixed(1)+' s · '+scanTime.format(shownSwell.end)
         : 'No recent swell reading for this frame';
     }
-    visitor.update(ms);
-    placeLabels();
     const key = Math.round(info.sun.elev * 4) + '/' + Math.round(info.overcast * 10) + '/' + Math.round(info.fog * 10);
     if (key !== lastSkyKey) {
       lastSkyKey = key;
@@ -226,9 +178,10 @@
     stage.classList.add('drag');
   });
   stage.addEventListener('pointermove', ev => {
+    const old = pts.get(ev.pointerId);
+    if (!old) return;
     lastInput = performance.now();
-    const p = local(ev), old = pts.get(ev.pointerId);
-    if (!old) { hover(p); return; }
+    const p = local(ev);
     pts.set(ev.pointerId, p);
     const dpr = window.devicePixelRatio || 1;
     if (pts.size === 1) {
@@ -239,17 +192,18 @@
       if (pinch) R.zoomAt((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, d / pinch);
       pinch = d; moved = 99;
     }
-    $('tip').style.display = 'none';
   });
   const up = ev => {
     const p = pts.get(ev.pointerId);
     pts.delete(ev.pointerId); pinch = 0;
     if (!pts.size) stage.classList.remove('drag');
-    if (p && moved < 6) hover(p, true);               // a tap: say what is there
+    if (p && ev.type === 'pointerup' && moved < 6 && !mode) {
+      const {vehicle} = R.pick(p[0], p[1]);
+      R.routes.only = vehicle && vehicle.route !== R.routes.only ? vehicle.route : null;
+    }
   };
   stage.addEventListener('pointerup', up);
   stage.addEventListener('pointercancel', up);
-  stage.addEventListener('pointerleave', () => { $('tip').style.display = 'none'; });
   stage.addEventListener('wheel', ev => {
     ev.preventDefault();
     lastInput = performance.now();
@@ -289,27 +243,6 @@
     else if (k === '0') R.home();
   });
 
-  function hover(p, tapped) {
-    if (mode) return;
-    const hit = R.pick(p[0], p[1]), tip = $('tip');
-    let text = '';
-    // tapping a vehicle shows just its line and the vehicles on it; tapping one again, or anywhere else, brings them all back
-    if (tapped) R.routes.only = hit.vehicle && hit.vehicle.route !== R.routes.only ? hit.vehicle.route : null;
-    if (hit.vehicle) text = hit.vehicle.title + ' · ' + (KIND[hit.vehicle.kind] || 'transit') + (hit.vehicle.toStart ? ' · heading to first stop' : '');
-    else if (hit.lat != null) {
-      let best = null, bd = 1.3;                 // km
-      for (const [name, lat, lon] of HOODS) {
-        const d = Math.hypot((lat - hit.lat) * 111, (lon - hit.lon) * 88);
-        if (d < bd) { bd = d; best = [name, lat, lon]; }
-      }
-      if (best) text = best[0] + ' · ' + WORD[R.conditionAt(best[1], best[2], elev)].toLowerCase();
-    }
-    if (!text) { tip.style.display = 'none'; return; }
-    tip.textContent = text;
-    tip.style.left = p[0] + 'px'; tip.style.top = p[1] + 'px';
-    tip.style.display = 'block';
-  }
-
   function flyTo(lat, lon, z) {
     const [u, v] = R.llToUV(lat, lon);
     R.setView(SFMAP.OX + (u - v) * 4, SFMAP.TOP + (u + v) * 2 - 6, z);
@@ -318,7 +251,6 @@
   for (const source of ['satellite', 'radar']) {
     $(source).addEventListener('click', () => {
       mode = mode === source ? '' : source;
-      $('tip').style.display = 'none';
       if (current) label(current);
     });
   }
@@ -627,7 +559,6 @@
       const [la, lo] = params.get('ll').split(',').map(Number);
       flyTo(la, lo, Number(params.get('z')) || 24);
     }
-    makeLabels();
     window.addEventListener('resize', () => { R.resize(); R.setView(R.cam.x, R.cam.y, R.cam.z); });
     loadTimeline();
     setInterval(() => { if (!document.hidden) loadTimeline(); }, 5 * 60000);

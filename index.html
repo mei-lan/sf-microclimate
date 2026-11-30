@@ -50,12 +50,6 @@
   #summary { margin: 5px 0 0; font-size: 14px; }
 
   .readout:has(#summary:empty) { display: none; }
-  #labels span { position: absolute; transform: translate(-50%, -50%); pointer-events: none; font-size: 10px; line-height: 14px;
-                 letter-spacing: .08em; text-transform: uppercase; padding: 0 4px; border-radius: 2px; color: var(--ink);
-                 background: var(--card); white-space: nowrap; box-shadow: 0 0 0 1px rgba(29, 42, 58, .14); }
-  #tip { position: absolute; pointer-events: none; background: var(--ink); color: #eaf6fb; padding: 3px 7px; border-radius: 3px;
-         line-height: 1.3; white-space: nowrap; transform: translate(-50%, -170%); display: none; }
-  body.dark #tip { color: #10162f; }
   footer { position: fixed; left: 10px; right: 10px; bottom: 10px; display: grid; grid-template-columns: minmax(0, 1fr) 88px; gap: 10px;
            align-items: flex-end; justify-content: space-between; pointer-events: none; font-size: 12px; }
   footer > * { pointer-events: auto; padding: 5px 9px; }
@@ -69,35 +63,7 @@
   #credits.open { display: block; }
   #credits.open + #zoom { visibility: hidden; }
   #credits a { color: inherit; }
-  #visitor, #visitorDock, #visitorCard, #visitorShadow { position: fixed; }
-  #visitorDock, #visitorCard { left: 10px; bottom: 61px; }
-  #visitorDock { padding: 11px 11px 11px 44px; color: var(--ink); font: inherit; border: 0; cursor: grab; touch-action: none; }
-  #visitor { bottom: 58px; left: 10px; padding: 0; width: 44px; height: 52px; border: 0; color: inherit;
-    background: transparent; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; z-index: 3; }
-  #visitor canvas { position: absolute; left: 50%; bottom: 8px; width: 21px; height: 24px; margin-left: -10.5px;
-    image-rendering: pixelated; pointer-events: none; }
-  #visitor.placed, #visitor.held { bottom: auto; }
-  #visitor.placed { height: 44px; transform: translate(-50%,-50%); }
-  #visitor.placed canvas { bottom: calc(50% - 1px); height: var(--standing-size); width: auto; margin: 0; transform: translateX(-50%); }
-  #visitor.held { pointer-events: none; cursor: grabbing; width: 28px; height: 32px; transform: translate(-14px,-2px); }
-  #visitor.held canvas { inset: 0; margin: 0; width: 28px; height: 32px; transform-origin: 14px 2px; }
-  #visitor.dragging { outline: none; }
-  #visitorShadow { border-radius: 50%; background: #292e36; outline: 0.5px solid #f6f3d8bf;
-    transform: translate(-50%,-50%); pointer-events: none; z-index: 1; }
-  #visitorCard { box-sizing: border-box; width: min(350px,calc(100vw - 114px)); max-height: min(32vh,260px); overflow: auto;
-    padding: 9px 12px; font-size: 12px; z-index: 2; }
-  #visitorCard h2 { margin: 2px 0; font-size: 15px; padding-right: 18px; }
-  #visitorCard p { margin: 4px 0; }
-  #visitorCard button { cursor: pointer; color: inherit; font: inherit; background: transparent; }
-  #visitorClose { position: absolute; right: 4px; top: 3px; border: 0; font-size: 18px !important; }
-  #visitorMove { border: 0; padding: 2px 0; text-decoration: underline; }
-  #visitorStops { margin-top: 7px; border-top: 1px solid var(--soft); padding-top: 6px; }
-  #visitorStops summary { cursor: pointer; }
-  #visitorStops ul { margin: 5px 0; padding-left: 16px; }
-  #visitorStops li { margin: 4px 0; }
-  #visitorCoord, #visitorVehicles { color: var(--soft); }
   @media (max-width: 700px) {
-    #labels span { font-size: 9px; line-height: 12px; padding: 0 3px; }
     header { padding: 6px 9px 7px; } #summary { font-size: 13px; }
   }
   header.card {
@@ -117,7 +83,7 @@
     image-rendering: pixelated; overflow: hidden; color: transparent; white-space: nowrap; }
   header #now, header #scanLegend { color: var(--panelInk); font-size: 12px; }
   header .views {gap: 6px}
-  header .view-button, header #transport button, header #speed, header #addressForm button {
+  header .view-button, header #transport button, header #speed {
     border: 1px solid var(--panelEdge); border-radius: 0; background: var(--tile); color: var(--panelInk);
     box-shadow: inset 1px 1px var(--shine), inset -2px -2px var(--shade); font: bold 12px/1.25 ui-monospace, monospace;
     padding: 5px 8px; cursor: pointer; }
@@ -133,22 +99,7 @@
   header #scrub::-moz-range-thumb { width: 9px; height: 14px; background: var(--active); border: 2px solid var(--panelEdge); border-radius: 0; }
   header :focus-visible { outline: 2px solid #d98d38; outline-offset: 2px; }
   header .readout { height: 3.4em; }
-  #addressForm { display: flex; gap: 5px; border-top: 1px solid var(--shade); padding-top: 6px; }
-  #addressInput { flex: 1; min-width: 0; box-sizing: border-box; padding: 5px 7px; border-radius: 0; color: var(--panelInk);
-    background: var(--paper); border: 1px solid var(--panelEdge); box-shadow: inset 1px 1px var(--shade); font: inherit; }
-  #addressInput::placeholder { color: var(--panelInk); opacity: .72; }
-  #addressMessage:not(:empty) { margin: 5px 0 0; font-size: 12px; }
-  #addressChoices { max-height: min(23vh,120px); overflow-y: auto; }
-  #addressChoices button { display: block; width: 100%; padding: 6px; text-align: left; font: inherit;
-    color: var(--panelInk); background: var(--paper); border: 0; border-bottom: 1px solid var(--shade); cursor: pointer; }
-  #streetGuide { position: fixed; inset: 0; pointer-events: none; }
-  #visitorCard { width: min(370px,calc(100vw - 116px)); max-height: min(54vh,428px); }
-  #streetViewer { display: block; box-sizing: border-box; width: 100%; height: 200px; margin-top: 6px; border: 1px solid var(--soft); background: #394b53; }
-  #streetActions { display: flex; gap: 10px; justify-content: space-between; align-items: baseline; margin: 5px 0; }
-  #streetActions a, #streetActions button { font: inherit; color: inherit; }
-  #streetActions button { border: 0; padding: 0; text-decoration: underline; }
   @media (max-width: 560px) {
-    #visitorCard { bottom: 98px; width: calc(100vw - 20px); max-height: min(44vh,350px); }
     header .view-button { padding: 5px 6px; }
   }
   #mapPanel > summary { min-height: 44px; box-sizing: border-box; list-style: none; cursor: pointer; }
@@ -188,26 +139,15 @@
   </div>
 </div>
 <script async src="loading.js?v=4e51987b978c"></script>
-<div id="stage"><canvas id="map"></canvas><div id="labels"></div><div id="tip"></div></div>
-<canvas id="streetGuide" aria-hidden="true" hidden></canvas>
-<span id="visitorShadow" hidden></span>
-<button id="visitorDock" class="card" tabindex="-1" aria-hidden="true">Drag to explore</button>
-<button id="visitor" aria-label="Pick up the explorer" title="Drag onto the map, or tap and choose a spot"><canvas width="28" height="32"></canvas></button>
-<section id="visitorCard" class="card" aria-label="Selected location" hidden>
-  <button type="button" id="visitorClose" aria-label="Put the explorer away">×</button>
-  <h2 id="visitorPlace"></h2><div id="visitorCondition"></div><p id="visitorCoord"></p>
-  <iframe id="streetViewer" title="Google Street View nearby" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>
-  <div id="streetActions"><a id="streetLink" target="_blank" rel="noopener">Open Google Maps ↗</a><button id="streetAlternative" type="button" hidden>Exact camera photo</button></div>
-  <div id="visitorStops"></div><p id="visitorVehicles"></p><button id="visitorMove" type="button">Move explorer</button>
-</section>
+<div id="stage"><canvas id="map"></canvas></div>
 <header class="card">
   <details id="mapPanel" open>
   <summary class="heading" aria-label="San Francisco map controls"><h1>San Francisco</h1></summary>
   <div class="observationHeading"><p id="now">&nbsp;</p><span class="views"><button class="view-button" type="button" id="satellite" aria-controls="map" aria-pressed="false" hidden>Satellite</button><button class="view-button" type="button" id="radar" aria-controls="map" aria-pressed="false" hidden>Radar</button></span></div>
   <section id="timeline" aria-label="24-hour weather history">
     <div id="transport"><button type="button" id="play" disabled>Play</button>
-      <input id="scrub" type="range" aria-label="Observation time" aria-keyshortcuts="ArrowLeft ArrowRight" title="← Previous observation · → Next observation" min="0" max="0" value="0" disabled>
-      <select id="speed" aria-label="Playback speed" title="Playback speed"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="24">24×</option></select>
+      <input id="scrub" type="range" aria-label="Observation time" aria-keyshortcuts="ArrowLeft ArrowRight" min="0" max="0" value="0" disabled>
+      <select id="speed" aria-label="Playback speed"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="24">24×</option></select>
       <button type="button" id="goLive" aria-pressed="true">Live</button></div>
     <div class="timeMeta"><p id="historyStatus">Last 24 h · loading observations…</p>
     <details id="files" hidden><summary>Source files</summary><div id="fileLinks"><div id="weatherFiles"></div><a href="https://cdip.ucsd.edu/m/products/sea_swell/?stn=142p1" target="_blank" rel="noopener">San Francisco Bar buoy</a><span id="swellReading"></span></div></details></div>
@@ -215,8 +155,6 @@
   <div class="readout"><p id="summary"></p>
   <p id="scanLegend" hidden>Colder −60 °C <i aria-hidden="true"></i> +25 °C warmer</p>
   <p id="radarLegend" hidden>Weak <i aria-hidden="true"></i> strong · rain starts at 13 dBZ</p></div>
-  <form id="addressForm" role="search"><input id="addressInput" type="search" aria-label="Street address on the map" placeholder="Find a street address" autocomplete="street-address" required><button type="submit">Drop here</button></form>
-  <div id="addressMessage" role="status"></div><div id="addressChoices"></div>
   </details>
 </header>
 <script>
@@ -241,7 +179,7 @@
 <p id="credits" class="card">Map drawn from © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors and
   <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Mapzen terrain tiles</a>. Fog and sun from NOAA GOES-18 scan files; rain from NOAA MRMS radar. Transit positions and Muni route lines from 511 SF Bay via Catenary Maps.
   Stop locations and routes from agency GTFS feeds via <a href="https://mobilitydatabase.org/">Mobility Database</a> and 511 via Catenary.
-  Recent satellite files are read with <a href="https://github.com/usnistgov/h5wasm">NIST h5wasm</a>. Nearby addresses from <a href="https://data.sfgov.org/d/3mea-di5p">DataSF</a>. Address search also uses the <a href="https://geocoding.geo.census.gov/geocoder/Geocoding_Services_API.html">US Census Geocoder</a>. Street drop points use <a href="https://www.openstreetmap.org/copyright">OpenStreetMap data (ODbL)</a> and <a href="https://panoramax.fr/en">Panoramax</a> camera positions. Google Street View shows nearby available imagery. Water glints follow <a href="https://tidesandcurrents.noaa.gov/noaacurrents/predictions.html?id=SFB1203_18">NOAA tidal-current predictions</a> interpolated between stations for the displayed time. Motion is exaggerated. Ocean Beach breakers follow the period and direction of swell measured by the <a href="https://cdip.ucsd.edu/m/products/sea_swell/?stn=142p1">Scripps San Francisco Bar buoy</a>. Crest spacing and nearshore bending are approximate. The fog layer requires a liquid cloud top at or below 1,500 m above sea level and a matching infrared or daylight signal. The map draws low clouds at an assumed height over the terrain.</p>
+  Recent satellite files are read with <a href="https://github.com/usnistgov/h5wasm">NIST h5wasm</a>. Water glints follow <a href="https://tidesandcurrents.noaa.gov/noaacurrents/predictions.html?id=SFB1203_18">NOAA tidal-current predictions</a> interpolated between stations for the displayed time. Motion is exaggerated. Ocean Beach breakers follow the period and direction of swell measured by the <a href="https://cdip.ucsd.edu/m/products/sea_swell/?stn=142p1">Scripps San Francisco Bar buoy</a>. Crest spacing and nearshore bending are approximate. The fog layer requires a liquid cloud top at or below 1,500 m above sea level and a matching infrared or daylight signal. The map draws low clouds at an assumed height over the terrain.</p>
 <div id="zoom" class="card" role="group" aria-label="Map zoom"><button id="zoomOut" aria-label="Zoom out">−</button><button id="zoomIn" aria-label="Zoom in">+</button></div>
 <footer>
   <span id="src" class="card">&nbsp;</span>
@@ -260,8 +198,6 @@
 <script src="currents.js?v=210f1dd52e79"></script>
 <script src="swell.js?v=c3652e85fc1e"></script>
 <script src="render.js?v=1e3adce9eac6"></script>
-<script src="streets.js?v=fb31b1e85925"></script>
-<script src="visitor.js?v=ba4aea9eb89d"></script>
-<script src="app.js?v=67de6614e085"></script>
+<script src="app.js?v=72882148f005"></script>
 </body>
 </html>
