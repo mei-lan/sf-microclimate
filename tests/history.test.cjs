@@ -13,7 +13,7 @@ const deferred = () => {
 const stamp = minute => new Date(Date.UTC(2026, 10, 29, 20, minute)).toISOString();
 const ref = minute => ({slot:stamp(minute), sat:stamp(minute), ms:Date.parse(stamp(minute)), goes:[]});
 
-function fixture(initMap = async () => {}, archive = [ref(0),ref(1)], rapid = []) {
+function fixture(initMap = async () => {}, archive = [ref(0),ref(1)], auto = false) {
   const recent = deferred(), reads = new Map(), controls = new Map(), events = {};
   const archiveRequests = [];
   let announceNewest;
@@ -32,6 +32,8 @@ function fixture(initMap = async () => {}, archive = [ref(0),ref(1)], rapid = []
       fetchLive:async () => live, sun:() => ({elev:0}), scanMotion:() => ({}),
       archiveFrame(entry) {
         const read = deferred();
+        if (auto || !entry.direct) read.resolve();
+        assert.ok(!reads.has(entry.sat), "an observation should decode once");
         reads.set(entry.sat, read);
         return read.promise.then(() => ({archived:true,time:new Date(entry.slot),tSat:new Date(entry.sat)}));
       },
@@ -43,17 +45,21 @@ function fixture(initMap = async () => {}, archive = [ref(0),ref(1)], rapid = []
   Date:class extends Date { static now() { return Date.parse(stamp(12)); } },
   URLSearchParams, location:{search:''}, fetch:async url => ({
     ok:true, json:async () => {
-      if (url.includes('coast')) return {version:2, frames:archive};
-      if (url.includes('index.json')) return {version:1, hours:rapid};
+      if (url.includes('index.json')) return {version:1, hours:archive.map(r=>({
+        hour:r.slot.slice(0,13), version:'1', slots:[r.slot],
+      }))};
+      assert.ok(url.includes('/rapid/'));
+      const hour = url.split('/').pop().split('.json')[0];
       archiveRequests.push(url);
-      return {frames:{}, echoes:{}};
+      return {frames:Object.fromEntries(archive.filter(r=>r.slot.startsWith(hour))
+        .map(r=>[new Date(r.slot).getUTCMinutes(),r])), echoes:{}};
     },
   }), requestAnimationFrame() {}, setInterval() {}, clearTimeout() {}, setTimeout() {}});
   function key(key) { events.keydown({key, target:control('map'), preventDefault() {}}); }
   return {window, control, recent, reads, key, archiveRequests,
     finish:minute => reads.get(stamp(minute)).resolve(),
-    announce:() => announceNewest([ref(8), ref(9)]),
-    populate:() => recent.resolve([ref(6),ref(7),ref(8),ref(9)]),
+    announce:() => announceNewest([ref(8), ref(9)].map(r=>({...r,direct:true}))),
+    populate:() => recent.resolve([ref(6),ref(7),ref(8),ref(9)].map(r=>({...r,direct:true}))),
   };
 }
 
@@ -129,23 +135,23 @@ test('a failed overview releases the loader and shows the map retry message', as
   assert.equal(f.window.SFSTATE, undefined);
 });
 
-test('history includes the 24-hour boundary and excludes older scans even when their display slot is newer', async () => {
-  const f = fixture(undefined, [ref(-1429), ref(-1428), {...ref(-1427), sat:stamp(-1429)}, ref(0), ref(10)]);
+test('history includes the one-hour boundary and excludes older observations', async () => {
+  const f = fixture(undefined, [ref(-49), ref(-48), ref(0), ref(10)]);
   await settle();
   const scrub = f.control('scrub');
   assert.equal(Number(scrub.max), 2);
-  assert.match(f.control('historyStatus').textContent, /Last 24 hours|History through/);
+  assert.match(f.control('historyStatus').textContent, /Last hour|History through/);
   scrub.value = 0;
   scrub.oninput();
   await settle();
-  assert.ok(f.reads.has(stamp(-1428)));
-  f.finish(-1428);
+  assert.ok(f.reads.has(stamp(-48)));
+  f.finish(-48);
   await settle();
-  assert.equal(f.window.SFSTATE.tSat.toISOString(), stamp(-1428));
+  assert.equal(f.window.SFSTATE.tSat.toISOString(), stamp(-48));
 });
 
 test('an old archive leaves playback disabled until recent scans arrive', async () => {
-  const f = fixture(undefined, [ref(-1700), ref(-1429)]);
+  const f = fixture(undefined, [ref(-1700), ref(-49)]);
   await settle();
   assert.ok(f.control('play').disabled);
   assert.equal(Number(f.control('scrub').max), 0);
@@ -156,17 +162,21 @@ test('an old archive leaves playback disabled until recent scans arrive', async 
 });
 
 
-test('preloads every archived hour in the day after the live map is ready', async () => {
-  const gate = deferred();
-  const hours = Array.from({length:25}, (_,i) => ({
-    hour:'hour'+i, version:'v1', slots:[stamp(5-i*60)],
-  }));
-  const f = fixture(() => gate.promise, [], hours);
+test('preloads and retains the entire rolling hour, including direct scans across the archive boundary', async () => {
+  const archive = Array.from({length:54}, (_,i) => ref(i-52));
+  const f = fixture(undefined, archive, true);
   await settle();
-  assert.equal(f.archiveRequests.length, 0);
-  gate.resolve();
+  f.populate();
   await settle();
-  assert.ok(f.window.SFSTATE.live);
-  assert.deepEqual(f.archiveRequests.map(url => url.split('/').pop()).sort(),
-    hours.slice(0,24).map(h => h.hour+'.json?v=v1').sort());
+  const scrub = f.control('scrub');
+  const minutes = [...archive.filter(r=>r.ms>=ref(-48).ms), ref(6),ref(7),ref(8),ref(9)];
+  assert.equal(Number(scrub.max), minutes.length);
+  assert.equal(f.reads.size, minutes.length);
+  assert.match(f.control('historyStatus').textContent, /54 ready/);
+  for (const [i,r] of minutes.entries()) {
+    scrub.value=i;
+    scrub.oninput();
+    await settle();
+    assert.equal(f.window.SFSTATE.tSat.toISOString(),r.sat);
+  }
 });

@@ -94,11 +94,11 @@ test('recent history announces the newest verified scans before the rest of the 
 });
 
 
-test('regional scans fill an archive gap older than the rapid hour', async () => {
+test('recent scans exclude older hours and minutes supplied by the archive', async () => {
   const reader = catalogFixture([['C','11170',undefined,'05'],['M1','43258'],['M1','45258']]);
   const scans = await reader.list(Date.parse('2026-11-29T05:10:00Z'),
-    {tSat:new Date(now),sector:'mesoscale-1'});
+    {tSat:new Date(now),sector:'mesoscale-1'}, undefined, new Set([Math.floor(Date.parse('2026-11-29T07:43:25Z')/60000)]));
   assert.deepEqual(Array.from(scans,ref=>ref.sat),[
-    '2026-11-29T05:11:17.000Z','2026-11-29T07:43:25.000Z','2026-11-29T07:45:25.000Z',
+    '2026-11-29T07:45:25.000Z',
   ]);
 });
