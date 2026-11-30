@@ -278,7 +278,7 @@
 
   const dataRoot = 'https://raw.githubusercontent.com/mei-lan/sf-microclimate/weather-history/';
   const hourCache = new Map();
-  let timelineLabel = 'Last 24 h', originScan = 0, originClock = 0;
+  let timelineLabel = 'Last hour', originScan = 0, originClock = 0;
   const minuteDuration = 450;
   const speed = () => Number($('speed').value);
 
@@ -418,19 +418,20 @@
     // The archive can catch up to (or pass) the live scan. Reserve the
     // live slider position for its scan, so Left always goes back in time.
     const cutoff = liveFrame?.tSat ? +liveFrame.tSat - 1000 : Infinity;
-    const merged = published.concat(recent.filter(f=>f.ms>end))
-      .filter(f=>Date.parse(f.sat || f.slot)<cutoff);
-    if (!merged.length) {
+    const now = Date.now(), start = now - 60 * 60000;
+    const nextFrames = published.concat(recent.filter(f => f.ms > end)).filter(f => {
+      const observed = Date.parse(f.sat || f.slot);
+      return f.ms >= start && f.ms <= now && observed >= start && observed < cutoff;
+    });
+    if (!nextFrames.length) {
       if (selected) return;
       frames = [];
-      if (published.length) $('historyStatus').textContent = 'No earlier observations available';
+      if (published.length) $('historyStatus').textContent = 'No observations from the last hour';
       $('scrub').max = $('scrub').value = 0;
       $('scrub').setAttribute('aria-valuetext', 'Live');
       $('scrub').disabled = $('play').disabled = true;
       return;
     }
-    const endMinute = Math.floor(merged.at(-1).ms/60000);
-    const nextFrames = merged.filter(f=>Math.floor(f.ms/60000)>=endMinute-1440);
     if (selected) {
       const index = nextFrames.findIndex(f => f.ms === selected.ms);
       if (index < 0) return;
@@ -442,7 +443,7 @@
     }
     frames = nextFrames;
     const rapid=frames.some(isRapid), regional=frames.some(f=>!isRapid(f));
-    timelineLabel = 'Last 24 h · '+(rapid && regional?'1–5':rapid?'1':'5')+' min scans';
+    timelineLabel = 'Last hour · '+(rapid && regional?'1–5':rapid?'1':'5')+' min scans';
     const lag = liveFrame?.tSat - frames.at(-1).ms;
     if (lag>6*60000) timelineLabel = 'History through '+scanTime.format(new Date(frames.at(-1).ms));
     $('scrub').max = frames.length;

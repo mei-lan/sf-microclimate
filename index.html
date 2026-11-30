@@ -144,12 +144,12 @@
   <details id="mapPanel" open>
   <summary class="heading" aria-label="San Francisco map controls"><h1>San Francisco</h1></summary>
   <div class="observationHeading"><p id="now">&nbsp;</p><span class="views"><button class="view-button" type="button" id="satellite" aria-controls="map" aria-pressed="false" hidden>Satellite</button><button class="view-button" type="button" id="radar" aria-controls="map" aria-pressed="false" hidden>Radar</button></span></div>
-  <section id="timeline" aria-label="24-hour weather history">
+  <section id="timeline" aria-label="Weather history for the last hour">
     <div id="transport"><button type="button" id="play" disabled>Play</button>
       <input id="scrub" type="range" aria-label="Observation time" aria-keyshortcuts="ArrowLeft ArrowRight" min="0" max="0" value="0" disabled>
       <select id="speed" aria-label="Playback speed"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="24">24×</option></select>
       <button type="button" id="goLive" aria-pressed="true">Live</button></div>
-    <div class="timeMeta"><p id="historyStatus">Last 24 h · loading observations…</p>
+    <div class="timeMeta"><p id="historyStatus">Last hour · loading observations…</p>
     <details id="files" hidden><summary>Source files</summary><div id="fileLinks"><div id="weatherFiles"></div><a href="https://cdip.ucsd.edu/m/products/sea_swell/?stn=142p1" target="_blank" rel="noopener">San Francisco Bar buoy</a><span id="swellReading"></span></div></details></div>
   </section>
   <div class="readout"><p id="summary"></p>
@@ -198,6 +198,6 @@
 <script src="currents.js?v=210f1dd52e79"></script>
 <script src="swell.js?v=c3652e85fc1e"></script>
 <script src="render.js?v=1e3adce9eac6"></script>
-<script src="app.js?v=72882148f005"></script>
+<script src="app.js?v=d4307bb47638"></script>
 </body>
 </html>

@@ -13,7 +13,7 @@ const deferred = () => {
 const stamp = minute => new Date(Date.UTC(2026, 10, 29, 20, minute)).toISOString();
 const ref = minute => ({slot:stamp(minute), sat:stamp(minute), ms:Date.parse(stamp(minute)), goes:[]});
 
-function fixture(initMap = async () => {}) {
+function fixture(initMap = async () => {}, archive = [ref(0),ref(1)]) {
   const recent = deferred(), reads = new Map(), controls = new Map(), events = {};
   let announceNewest;
   function control(id) {
@@ -39,8 +39,9 @@ function fixture(initMap = async () => {}) {
   vm.runInNewContext(app, {window, document:{
     getElementById:control, createElement:() => control('element'), addEventListener() {},
   }, SFRECENT:{list:(_after, _live, callback) => { announceNewest = callback; return recent.promise; }, maxAge:() => Infinity},
+  Date:class extends Date { static now() { return Date.parse(stamp(12)); } },
   URLSearchParams, location:{search:''}, fetch:async url => ({
-    ok:true, json:async () => url.includes('coast') ? {version:2, frames:[ref(0),ref(1)]} : {},
+    ok:true, json:async () => url.includes('coast') ? {version:2, frames:archive} : {},
   }), requestAnimationFrame() {}, setInterval() {}, clearTimeout() {}, setTimeout() {}});
   function key(key) { events.keydown({key, target:control('map'), preventDefault() {}}); }
   return {window, control, recent, reads, key,
@@ -120,4 +121,30 @@ test('a failed overview releases the loader and shows the map retry message', as
   assert.equal(f.control('startup').hidden, true);
   assert.match(f.control('summary').textContent, /Refresh to try again/);
   assert.equal(f.window.SFSTATE, undefined);
+});
+
+test('history includes the hour boundary and excludes older scans even when their display slot is newer', async () => {
+  const f = fixture(undefined, [ref(-49), ref(-48), {...ref(-47), sat:stamp(-49)}, ref(0), ref(10)]);
+  await settle();
+  const scrub = f.control('scrub');
+  assert.equal(Number(scrub.max), 2);
+  assert.match(f.control('historyStatus').textContent, /Last hour|History through/);
+  scrub.value = 0;
+  scrub.oninput();
+  await settle();
+  assert.ok(f.reads.has(stamp(-48)));
+  f.finish(-48);
+  await settle();
+  assert.equal(f.window.SFSTATE.tSat.toISOString(), stamp(-48));
+});
+
+test('an old archive leaves playback disabled until recent scans arrive', async () => {
+  const f = fixture(undefined, [ref(-500), ref(-49)]);
+  await settle();
+  assert.ok(f.control('play').disabled);
+  assert.equal(Number(f.control('scrub').max), 0);
+  f.populate();
+  await settle();
+  assert.equal(f.control('play').disabled, false);
+  assert.equal(Number(f.control('scrub').max), 4);
 });
