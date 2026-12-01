@@ -6,7 +6,7 @@ window.SFRECENT = (() => {
   let worker, nextId=0;
   function work(input) {
     if (!worker) {
-      worker=new Worker('scan-worker.js?v=3');
+      worker=new Worker('scan-worker.js?v=9f883d2f44a5');
       worker.onmessage=({data})=>{
         const req=requests.get(data.id);
         if (!req) return;

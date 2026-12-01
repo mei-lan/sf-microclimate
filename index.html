@@ -104,9 +104,8 @@
   #zoom button { width: 44px; height: 44px; padding: 0; font-size: 20px; }
   #locate { display: grid; place-items: center; }
   #locate:disabled { opacity: .65; cursor: wait; }
-  #locationDot { position: absolute; top: 0; left: 0; width: 12px; height: 12px; margin: -8px;
-    pointer-events: none; background: #1971dc; border: 2px solid white; border-radius: 50%;
-    box-shadow: 0 0 0 1px #15365e, 0 1px 5px #13213188; }
+  #locationDot { position: absolute; top: 0; left: 0; width: 34px; height: 38px;
+    margin: -38px 0 0 -17px; image-rendering: pixelated; pointer-events: none; }
   #locationStatus { position: absolute; bottom: 72px; left: 50%; transform: translateX(-50%);
     width: max-content; max-width: calc(100% - 48px); margin: 0; padding: 6px 10px; text-align: center; pointer-events: none; }
   #locationStatus:empty { padding: 0; }
@@ -152,7 +151,7 @@
 </div>
 <script async src="loading.js?v=232df4c4c3c3"></script>
 <div id="stage"><canvas id="map"></canvas>
-  <span id="locationDot" role="img" aria-label="Your location" hidden></span>
+  <img id="locationDot" src="location-pin.png" width="34" height="38" alt="Your location" hidden>
   <p id="locationStatus" class="card" role="status"></p>
 </div>
 <header class="card control-panel">
@@ -211,13 +210,13 @@
 <script src="luts.js?v=239ae9556677"></script>
 <script src="replay.js?v=17d79d58fadd"></script>
 <script src="replay-rain.js?v=239ae9556677"></script>
-<script src="recent-scans.js?v=fb091b1d2dcd"></script>
-<script src="weather.js?v=dcafe8479003"></script>
+<script src="recent-scans.js?v=c69091aa0fb0"></script>
+<script src="weather.js?v=0a85e55b1d6c"></script>
 <script src="transit.js?v=239ae9556677"></script>
 <script src="routes.js?v=239ae9556677"></script>
 <script src="currents.js?v=210f1dd52e79"></script>
 <script src="swell.js?v=c3652e85fc1e"></script>
 <script src="render.js?v=1e3adce9eac6"></script>
-<script src="app.js?v=3b3b6d086c2f"></script>
+<script src="app.js?v=f2c280d6a0ae"></script>
 </body>
 </html>

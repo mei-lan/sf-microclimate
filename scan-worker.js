@@ -3,6 +3,50 @@
 importScripts('vendor/h5wasm-0.10.3.js');
 const SIZE = 270;
 const offsets = new Map();
+// NOAA acquisition filenames are immutable. Keep only this and the previous UTC
+// hour of city crops, so reloading the map doesn't redownload whole satellite files.
+const cachePrefix = 'sf-microclimate-crops-v1-';
+const hourCaches = new Map();
+let currentHour;
+function hourTag(ms) {
+  const d = new Date(ms), year = d.getUTCFullYear();
+  const day = Math.floor((ms - Date.UTC(year, 0, 1)) / 86400000) + 1;
+  return [year, String(day).padStart(3, '0'), String(d.getUTCHours()).padStart(2, '0')].join('-');
+}
+async function cropCache(key) {
+  const now = Date.now(), hour = hourTag(now), previous = hourTag(now - 3600000);
+  const acquisition = key.split('/').slice(1, 4).join('-');
+  if (acquisition !== hour && acquisition !== previous) return null;
+  if (currentHour !== hour) {
+    currentHour = hour;
+    hourCaches.clear();
+    caches.keys().then(names => Promise.all(names.filter(name => name.startsWith(cachePrefix) &&
+      name !== cachePrefix + hour && name !== cachePrefix + previous).map(name => caches.delete(name)))).catch(() => {});
+  }
+  if (!hourCaches.has(acquisition)) hourCaches.set(acquisition, caches.open(cachePrefix + acquisition));
+  return hourCaches.get(acquisition);
+}
+async function cachedCrop(key, bounds, field, ArrayType, length, read) {
+  const url = new URL(key, 'https://noaa-goes18.s3.amazonaws.com/');
+  url.searchParams.set('crop', field + '/' + bounds.join(','));
+  let cache;
+  try {
+    cache = await cropCache(key);
+    const hit = await cache?.match(url.href);
+    if (hit) {
+      const bytes = await new Response(hit.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+      if (bytes.byteLength === length * ArrayType.BYTES_PER_ELEMENT) return new ArrayType(bytes);
+    }
+  } catch (_) { /* Storage unavailable. Read the source file. */ }
+  const values = await read();
+  if (cache) {
+    try {
+      const packed = new Blob([values]).stream().pipeThrough(new CompressionStream('gzip'));
+      cache.put(url.href, new Response(packed)).catch(() => {});
+    } catch (_) { /* The live result is usable even when storage is full. */ }
+  }
+  return values;
+}
 function grid(file, bounds, field = 'CMI', size = SIZE) {
   const attr = (obj,key) => Number(obj.attrs[key].value);
   const proj = file.get('goes_imager_projection'), ax = file.get('x'), ay = file.get('y');
@@ -92,14 +136,16 @@ async function readField(key, bytes, bounds, id, field) {
 onmessage=async ({data})=>{
   try {
     if (data.header) {
-      postMessage({id:data.id,covered:await coversMap(data.header,data.bounds,data.id)});
+      const flag = await cachedCrop(data.header.key, data.bounds, 'coverage', Uint8Array, 1,
+        async () => Uint8Array.of(await coversMap(data.header, data.bounds, data.id)));
+      postMessage({id:data.id,covered:!!flag[0]});
       return;
     }
     const fields=data.cloudTop ? ['Phase','HT'] : ['CMI','CMI','CMI'];
-    const bands=[];
-    for (let i=0; i<fields.length; i++) {
-      bands.push(await readField(data.keys[i],data.sizes?.[i],data.bounds,data.id,fields[i]));
-    }
+    const size = data.cloudTop ? 54 : SIZE;
+    const bands = await Promise.all(fields.map((field, i) =>
+      cachedCrop(data.keys[i], data.bounds, field, Float32Array, size * size,
+        () => readField(data.keys[i], data.sizes?.[i], data.bounds, data.id + '-' + i, field))));
     postMessage({id:data.id,bands},bands.map(band=>band.buffer));
   } catch (err) { postMessage({id:data.id,error:String(err.message||err)}); }
 };

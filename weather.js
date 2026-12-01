@@ -551,18 +551,29 @@
              time, live };
   }
 
-  async function archiveFrame(entry) {
-    let radar = {};
-    if (entry.direct && entry.radar) radar = await mrmsFrame(M,entry.radar).catch(() => ({}));
+  // Adjacent satellite scans often share the same two-minute radar mosaic.
+  const replayRadar = new Map();
+  async function archivedRadar(entry) {
     if (entry.echo && entry.radar) {
       const echo = Float32Array.from(atob(entry.echo), c => c.charCodeAt(0) ? (c.charCodeAt(0)-65)/2 : NO_ECHO);
-      radar = mrmsGrid(M, echo, -12263, 3789, 29, 24, new Date(entry.radar));
+      return mrmsGrid(M, echo, -12263, 3789, 29, 24, new Date(entry.radar));
     }
-    const time = new Date(entry.sat), when = new Date(entry.slot);
-    const tsObs = entry.station ? entry.station.c + 273.15 : null;
+    if (entry.direct && entry.radar) {
+      if (!replayRadar.has(entry.radar)) {
+        if (replayRadar.size >= 32) replayRadar.delete(replayRadar.keys().next().value);
+        const pending = mrmsFrame(M, entry.radar).catch(() => {
+          if (replayRadar.get(entry.radar) === pending) replayRadar.delete(entry.radar);
+          return {};
+        });
+        replayRadar.set(entry.radar, pending);
+      }
+      return replayRadar.get(entry.radar);
+    }
+    return {};
+  }
+  async function archivedCloudTop(entry) {
     // Existing published hours contain only imagery. Recover their exact NOAA
     // products on demand until the rolling archive has been refreshed.
-    let cloudTop;
     if (entry.cloudTop) {
       const bytes=Uint8Array.from(atob(entry.cloudTop),c=>c.charCodeAt(0));
       const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
@@ -573,15 +584,22 @@
         phase[i]=view.getUint8(i*5);
         height[i]=view.getFloat32(i*5+1,true);
       }
-      cloudTop={phase,height,keys:entry.cloudKeys};
-    } else {
-      cloudTop=await window.SFRECENT.readCloudTop(entry).catch(()=>null);
+      return {phase,height,keys:entry.cloudKeys};
     }
+    return window.SFRECENT.readCloudTop(entry).catch(()=>null);
+  }
+  async function archiveFrame(entry) {
+    const [radar, cloudTop, imagery] = await Promise.all([
+      archivedRadar(entry), archivedCloudTop(entry),
+      entry.direct ? window.SFRECENT.readBands(entry) : loadImage('data:image/png;base64,' + entry.bands),
+    ]);
+    const time = new Date(entry.sat), when = new Date(entry.slot);
+    const tsObs = entry.station ? entry.station.c + 273.15 : null;
     let w;
     if (entry.direct) {
-      w = nativeFrame(await window.SFRECENT.readBands(entry), radar, time, tsObs, when, false, cloudTop);
+      w = nativeFrame(imagery, radar, time, tsObs, when, false, cloudTop);
     } else {
-      const im = await loadImage('data:image/png;base64,' + entry.bands);
+      const im = imagery;
       const cv = document.createElement('canvas');
       const width = cv.width = im.width, height = cv.height = im.height;
       const ctx = cv.getContext('2d');

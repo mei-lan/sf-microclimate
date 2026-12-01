@@ -147,7 +147,7 @@
   function loop(ms) {
     requestAnimationFrame(loop);
     const busy = ms - lastInput < 400;
-    if ((!busy && ms - last < 95) || document.hidden) return;
+    if ($('startup').hidden === false || document.hidden || (!busy && ms - last < 95)) return;
     last = ms;
     const info = R.frame(still ? Number(still) : ms / 1000, clock(), mode);
     if (!info) return;
@@ -274,7 +274,7 @@
       const center = R.toMap(...R.llToScreen(latitude, longitude, 0, mode));
       R.setView(...center, Math.max(R.cam.z, 4 * (window.devicePixelRatio || 1)));
       lastInput = performance.now();
-      locationMessage('The blue dot is your location.');
+      locationMessage('The pin marks your location.');
     }, error => {
       const message = error.code === 1 ? 'Allow location access in your browser to see your spot.'
         : error.code === 3 ? 'Location timed out. Tap the location button to try again.'
