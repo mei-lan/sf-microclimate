@@ -151,6 +151,11 @@
     last = ms;
     const info = R.frame(still ? Number(still) : ms / 1000, clock(), mode);
     if (!info) return;
+    if (userPosition) {
+      const [x, y] = R.llToScreen(...userPosition, 0, mode);
+      locationDot.style.transform = `translate(${x}px, ${y}px)`;
+      locationDot.hidden = false;
+    }
     if (info.swell!==shownSwell) {
       shownSwell=info.swell;
       $('swellReading').textContent=shownSwell
@@ -243,6 +248,40 @@
     R.setView(SFMAP.OX + (u - v) * 4, SFMAP.TOP + (u + v) * 2 - 6, z);
     lastInput = performance.now();
   }
+  const locate = $('locate'), locationDot = $('locationDot'), locationStatus = $('locationStatus');
+  let userPosition = null, statusTimer;
+  function locationMessage(message, pending = false) {
+    locate.disabled = pending;
+    clearTimeout(statusTimer);
+    locationStatus.textContent = message;
+    if (!pending) statusTimer = setTimeout(() => { locationStatus.textContent = ''; }, 8000);
+  }
+  locate.onclick = () => {
+    userPosition = null;
+    locationDot.hidden = true;
+    if (!navigator.geolocation) {
+      locationMessage('This browser can’t access your location.');
+      return;
+    }
+    locationMessage('Finding your location…', true);
+    navigator.geolocation.getCurrentPosition(({coords}) => {
+      const {latitude, longitude} = coords;
+      if (longitude < SFMAP.W || longitude > SFMAP.E || latitude < SFMAP.S || latitude > SFMAP.N) {
+        locationMessage('Your location is outside this San Francisco map.');
+        return;
+      }
+      userPosition = [latitude, longitude];
+      const center = R.toMap(...R.llToScreen(latitude, longitude, 0, mode));
+      R.setView(...center, Math.max(R.cam.z, 4 * (window.devicePixelRatio || 1)));
+      lastInput = performance.now();
+      locationMessage('The blue dot is your location.');
+    }, error => {
+      const message = error.code === 1 ? 'Allow location access in your browser to see your spot.'
+        : error.code === 3 ? 'Location timed out. Tap the location button to try again.'
+        : 'Couldn’t find your location. Try again.';
+      locationMessage(message);
+    }, {enableHighAccuracy: true, timeout: 15000, maximumAge: 0});
+  };
   for (const source of ['satellite', 'radar']) {
     $(source).addEventListener('click', () => {
       mode = mode === source ? '' : source;
