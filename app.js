@@ -34,7 +34,6 @@
   }
   const fmt = d => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   let elev = 0, current = null, liveFrame = null, mode = '';
-  let stepsBeforeLive = 0;
   let historyOpen = false, frames = [], frameIndex = 0, generation = 0, timer = 0, playing = false;
   const decoded = new Map();
   const scanTime = new Intl.DateTimeFormat('en-US', {
@@ -96,7 +95,7 @@
     if ((w.live || w.replay) && w.goes) updateFiles(w);
     elev = WX.sun(realClock(), 37.77, -122.44).elev;
     label(w);
-    $('startup').hidden = true;
+    if (scene) $('startup').hidden = true;
   }
 
   let refreshing = false;
@@ -125,7 +124,7 @@
       }
     } catch (e) {
       if (!await rendererReady) return;
-      $('startup').hidden = true;
+      $('startupStatus').textContent = 'Live weather unavailable. Retrying…';
       if (!historyOpen) $('summary').textContent = 'Live data did not load (' + e.message + '). Retrying in a minute.';
       setTimeout(refresh, 60000);
     } finally { refreshing = false; }
@@ -212,7 +211,7 @@
   }, { passive: false });
   stage.addEventListener('dblclick', ev => { const p = local(ev); lastInput = performance.now(); R.zoomAt(p[0], p[1], 2); });
   window.addEventListener('keydown', ev => {
-    if (ev.defaultPrevented || ev.altKey || ev.ctrlKey || ev.metaKey ||
+    if (!$('startup').hidden || ev.defaultPrevented || ev.altKey || ev.ctrlKey || ev.metaKey ||
         ev.target?.isContentEditable || ev.target?.matches('textarea, input:not(#scrub)')) return;
     const speedSelect = ev.target === $('speed');
     if (speedSelect && CSS.supports('selector(select:open)') && ev.target.matches(':open')) return;
@@ -224,11 +223,7 @@
         const index = Math.max(0, frameIndex + direction);
         if (index === frames.length) leaveHistory();
         else if (index !== frameIndex) selectFrame(index);
-      } else {
-        const steps = stepsBeforeLive - direction;
-        if (steps > 0) stepFromLive(steps);
-        else if (steps === 0) leaveHistory();
-      }
+      } else if (direction < 0) selectFrame(frames.length - 1);
       return;
     }
     if (ev.target === $('scrub') || speedSelect) return;
@@ -284,7 +279,7 @@
   const speed = () => Number($('speed').value);
 
   async function readJSON(path) {
-    const response = await fetch(dataRoot + path, {cache: 'no-cache'});
+    const response = await fetch(dataRoot + path, {cache: 'no-cache', signal: AbortSignal.timeout(20000)});
     if (!response.ok) throw new Error('HTTP ' + response.status);
     return response.json();
   }
@@ -320,16 +315,25 @@
   }
 
   const ready = new Set();
-  let queue = [], workers = 0;
-  function preloadStatus() {
-    if (historyOpen || stepsBeforeLive || !frames.length) return;
-    if (!liveFrame?.tSat || lastRecent !== (published.at(-1)?.ms || 0) + '/' + Number(liveFrame.tSat)) {
-      $('historyStatus').textContent = 'Last hour · checking observations…';
+  let candidates = [], queue = [], workers = 0, retryTimer = 0;
+  function retryHistory(message) {
+    if (!$('startup').hidden) $('startupStatus').textContent = message;
+    if (retryTimer) return;
+    retryTimer = setTimeout(() => {
+      retryTimer = 0;
+      updateTimeline(true);
+      refreshRecent();
+    }, 5000);
+  }
+  function checkReady() {
+    if (!liveFrame?.tSat || loadingArchive || lastRecent !== catalogKey()) return;
+    const count = candidates.filter(ref => ready.has(ref.ms)).length;
+    if (count < candidates.length) {
+      if (!$('startup').hidden) $('startupStatus').textContent = count + '/' + candidates.length + ' scans ready';
       return;
     }
-    const count = frames.filter(ref => ready.has(ref.ms)).length;
-    $('historyStatus').textContent = timelineLabel + (count === frames.length
-      ? ' · ' + count + ' ready' : ' · ' + count + '/' + frames.length + ' loaded');
+    if (frames !== candidates) publishWindow(candidates);
+    $('startup').hidden = true;
   }
   async function drain() {
     workers++;
@@ -339,24 +343,24 @@
         try {
           const {w} = await prepare(ref);
           const age = liveFrame?.tSat - w.tSat;
-          if (ref.ms === frames.at(-1)?.ms && age >= 25000 && age <= 480000 && !liveFrame.motion) {
+          if (ref.ms === candidates.at(-1)?.ms && age >= 25000 && age <= 480000 && !liveFrame.motion) {
             liveFrame.motion = WX.scanMotion(w, liveFrame);
             if (current === liveFrame && liveFrame.motion) R.setWeather(liveFrame);
           }
-        } catch (_) { /* Retry on the next refresh or when selected. */ }
-        preloadStatus();
+        } catch (_) { retryHistory('Scan unavailable. Retrying…'); continue; }
+        checkReady();
       }
     } finally { workers--; }
   }
   function preloadWindow() {
-    const keep = new Set(frames.map(ref => ref.ms));
+    const keep = new Set([...frames, ...candidates].map(ref => ref.ms));
     for (const key of decoded.keys()) if (!keep.has(key)) {
       decoded.delete(key);
       ready.delete(key);
     }
-    queue = frames.filter(ref => !decoded.has(ref.ms)).reverse();
+    queue = candidates.filter(ref => !decoded.has(ref.ms)).reverse();
     while (workers < 2 && queue.length) drain();
-    preloadStatus();
+    checkReady();
   }
 
   function resetPlaybackClock() {
@@ -383,14 +387,12 @@
 
   async function selectFrame(index) {
     const ticket = ++generation, ref = frames[index];
-    stepsBeforeLive = 0;
     historyOpen = true;
     $('goLive').setAttribute('aria-pressed', 'false');
     frameIndex = index;
     $('scrub').value = index;
     const stamp = scanTime.format(new Date(ref.slot));
     $('scrub').setAttribute('aria-valuetext', stamp);
-    $('historyStatus').textContent = 'Loading ' + stamp + '…';
     try {
       const {entry, w} = await prepare(ref);
       if (ticket !== generation) return;
@@ -422,7 +424,6 @@
   }
 
   function leaveHistory() {
-    stepsBeforeLive = 0;
     historyOpen = false; generation++;
     stopPlayback();
     $('goLive').setAttribute('aria-pressed', 'true');
@@ -436,20 +437,24 @@
   }
 
   let published = [], recent = [], recentJob = null, lastRecent = '';
-  let newestVerifiedFor = 0;
+  function catalogKey() { return (published.at(-1)?.ms || 0) + '/' + Number(liveFrame.tSat); }
   const isRapid = f => !!f.path || (f.direct && f.sector !== 'conus');
   function updateTimeline(extendHistory = false) {
     if (historyOpen && !extendHistory) return;
-    const selected = historyOpen ? frames[frameIndex] : null;
     const archivedMinutes = new Set(published.map(f => Math.floor(f.ms / 60000)));
     // The archive can catch up to (or pass) the live scan. Reserve the
     // live slider position for its scan, so Left always goes back in time.
     const cutoff = liveFrame?.tSat ? +liveFrame.tSat - 1000 : Infinity;
     const now = Date.now(), start = now - historyWindow;
-    const nextFrames = published.concat(recent.filter(f => !archivedMinutes.has(Math.floor(f.ms / 60000)))).sort((a,b) => a.ms-b.ms).filter(f => {
+    candidates = published.concat(recent.filter(f => !archivedMinutes.has(Math.floor(f.ms / 60000)))).sort((a,b) => a.ms-b.ms).filter(f => {
       const observed = Date.parse(f.sat || f.slot);
       return f.ms >= start && f.ms <= now && observed >= start && observed < cutoff;
     });
+    preloadWindow();
+  }
+  // Only fully decoded windows reach the controls, including on later live refreshes.
+  function publishWindow(nextFrames) {
+    const selected = historyOpen ? frames[frameIndex] : null;
     if (!nextFrames.length) {
       if (selected) {
         historyOpen = false;
@@ -458,9 +463,8 @@
         if (liveFrame) showFrame(liveFrame);
         $('goLive').setAttribute('aria-pressed', 'true');
       }
-      frames = [];
-      preloadWindow();
-      if (published.length) $('historyStatus').textContent = 'No observations from the last hour';
+      frames = nextFrames;
+      $('historyStatus').textContent = 'No observations from the last hour';
       $('scrub').max = $('scrub').value = 0;
       $('scrub').setAttribute('aria-valuetext', 'Live');
       $('scrub').disabled = $('play').disabled = true;
@@ -471,12 +475,10 @@
       frames = nextFrames;
       if (index < 0) {
         $('scrub').max = frames.length;
-        preloadWindow();
         selectFrame(0);
         return;
       }
       frameIndex = index;
-      preloadWindow();
       $('scrub').max = frames.length;
       $('scrub').value = index;
       return;
@@ -490,47 +492,28 @@
     $('scrub').value = frames.length;
     $('scrub').setAttribute('aria-valuetext','Live');
     $('scrub').disabled = $('play').disabled = false;
-    preloadWindow();
+    $('historyStatus').textContent = timelineLabel + ' · ' + frames.length + ' ready';
   }
   function refreshRecent() {
     if (recentJob) return recentJob;
     if (!liveFrame?.tSat || loadingArchive) return;
-    const after = published.at(-1)?.ms || 0, live = liveFrame, key = after + '/' + Number(live.tSat);
+    const live = liveFrame, key = catalogKey();
     if (lastRecent === key) { updateTimeline(); return; }
     function useRecent(refs, complete) {
       if (+live.tSat !== +liveFrame.tSat) return;
       // Keep older known scans while the rest of this hour is being verified.
-      newestVerifiedFor = +live.tSat;
       recent = complete ? refs : recent.filter(f => f.ms < refs[0].ms).concat(refs);
       updateTimeline(true);
-      if (stepsBeforeLive && refs.length >= stepsBeforeLive && frames.length >= stepsBeforeLive) {
-        selectFrame(frames.length - stepsBeforeLive);
-      }
     }
     recentJob = SFRECENT.list(0, live, refs => useRecent(refs, false), new Set(published.map(f => Math.floor(f.ms / 60000)))).then(refs => {
       lastRecent = key;
       useRecent(refs, true);
-    }).catch(() => { updateTimeline(); }).finally(() => {
+    }).catch(() => { retryHistory('Checking observations again…'); }).finally(() => {
       recentJob = null;
-      if (!historyOpen && (+liveFrame.tSat !== +live.tSat || after !== (published.at(-1)?.ms || 0))) refreshRecent();
+      if (key !== catalogKey()) refreshRecent();
     });
     return recentJob;
   }
-  async function stepFromLive(steps) {
-    const ticket = ++generation;
-    stepsBeforeLive = steps;
-    if (newestVerifiedFor !== +liveFrame?.tSat && liveFrame?.tSat - frames.at(-1)?.ms > 75000) {
-      $('scrub').value = Math.max(0, frames.length - steps);
-      const pending = steps === 1 ? '1 observation back' : steps + ' observations back';
-      $('scrub').setAttribute('aria-valuetext', pending);
-      $('historyStatus').textContent = 'Checking recent scans · ' + pending;
-      await refreshRecent();
-    }
-    if (ticket !== generation) return;
-    stepsBeforeLive = 0;
-    if (frames.length) selectFrame(Math.max(0, frames.length - steps));
-  }
-
   let loadingArchive = false;
   async function loadTimeline() {
     if (scene || loadingArchive) return;
@@ -559,7 +542,6 @@
     stopPlayback();
     const index = Number($('scrub').value);
     if (index === frames.length) leaveHistory();
-    else if (!historyOpen && index === frames.length - 1) stepFromLive(1);
     else selectFrame(index);
   };
   try { $('speed').value = localStorage.getItem('sf-playback-speed') || '1'; } catch (_) {}
@@ -594,7 +576,7 @@
     setInterval(() => { if (!document.hidden) loadTimeline(); }, 5 * 60000);
     if (T) T.start();
     requestAnimationFrame(loop);
-    setInterval(() => { if (!scene && !document.hidden) refresh(); }, 60000);
+    setInterval(() => { if (!scene && !document.hidden && (!liveFrame || $('startup').hidden)) refresh(); }, 60000);
     setInterval(refreshRadar, 60 * 1000);
     setInterval(() => { if (current) label(current); }, 5 * 1000);
     document.addEventListener('visibilitychange', () => {
@@ -606,8 +588,7 @@
     });
     return true;
   }).catch(() => {
-    $('startup').hidden = true;
-    $('summary').textContent = 'The map could not load. Refresh to try again.';
+    $('startupStatus').textContent = 'Map unavailable. Refresh to try again.';
     return false;
   });
   // Start the NOAA request alongside the overview tiles.

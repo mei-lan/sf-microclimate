@@ -116,8 +116,9 @@
   .observationHeading { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 4px; }
   .observationHeading .views { margin-left: auto; }
   #startup:not([hidden]) { position: fixed; inset: 0; z-index: 5; display: grid; place-items: center;
-    pointer-events: none; background: radial-gradient(ellipse at 50% 46%, #30475c, #182739 72%);
+    background: radial-gradient(ellipse at 50% 46%, #30475c, #182739 72%);
     color: #fff2cf; }
+  body:has(#startup:not([hidden])) > :is(#stage, header, #zoom, footer, #credits) { visibility: hidden; }
   .receiver { width: min(540px, calc(100vw - 40px), calc(147vh - 130px)); background: #1c2b40;
     border: 3px solid #172534; box-shadow: 0 0 0 2px #658087, 5px 7px #132131; }
   .receiver-head { display: flex; align-items: center; justify-content: space-between; gap: 10px;
@@ -135,13 +136,13 @@
 </head>
 <body>
 <div id="startup" role="status" aria-label="Loading San Francisco observations">
-  <div class="receiver" aria-hidden="true">
-    <div class="receiver-head"><img src="panel-title.png" alt="San Francisco"><span>Loading…</span></div>
-    <canvas id="loadingArt" width="270" height="136"></canvas>
-    <div id="loadingSource"><strong>Satellite imagery</strong><small>NOAA GOES-18</small></div>
+  <div class="receiver">
+    <div class="receiver-head"><img src="panel-title.png" alt="San Francisco"><span id="startupStatus">Loading…</span></div>
+    <canvas aria-hidden="true" id="loadingArt" width="270" height="136"></canvas>
+    <div id="loadingSource" aria-hidden="true"><strong>Satellite imagery</strong><small>NOAA GOES-18</small></div>
   </div>
 </div>
-<script async src="loading.js?v=4e51987b978c"></script>
+<script async src="loading.js?v=55dd13a77837"></script>
 <div id="stage"><canvas id="map"></canvas></div>
 <header class="card control-panel">
   <details id="mapPanel" open>
@@ -201,6 +202,6 @@
 <script src="currents.js?v=210f1dd52e79"></script>
 <script src="swell.js?v=c3652e85fc1e"></script>
 <script src="render.js?v=1e3adce9eac6"></script>
-<script src="app.js?v=20e3266a3566"></script>
+<script src="app.js?v=8df919fcec57"></script>
 </body>
 </html>

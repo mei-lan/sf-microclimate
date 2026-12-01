@@ -6,9 +6,9 @@ const vm = require('node:vm');
 const app = fs.readFileSync(require.resolve('../app.js'), 'utf8');
 const settle = () => new Promise(resolve => setImmediate(resolve));
 const deferred = () => {
-  let resolve;
-  const promise = new Promise(done => { resolve = done; });
-  return {promise, resolve};
+  let resolve, reject;
+  const promise = new Promise((done, fail) => { resolve = done; reject = fail; });
+  return {promise, resolve, reject};
 };
 const stamp = minute => new Date(Date.UTC(2026, 10, 29, 20, minute)).toISOString();
 const ref = minute => ({slot:stamp(minute), sat:stamp(minute), ms:Date.parse(stamp(minute)), goes:[]});
@@ -16,15 +16,16 @@ const ref = minute => ({slot:stamp(minute), sat:stamp(minute), ms:Date.parse(sta
 function fixture(initMap = async () => {}, archive = [ref(0),ref(1)], auto = false) {
   const recent = deferred(), reads = new Map(), controls = new Map(), events = {};
   const archiveRequests = [];
-  let announceNewest;
+  let announceNewest, catalog = recent;
+  const timers = [], intervals = [];
   function control(id) {
     if (!controls.has(id)) controls.set(id, {
-      style:{}, value:'1', setAttribute(name, value) { this[name] = value; },
+      style:{}, hidden:false, disabled:['play','scrub'].includes(id), value:'1', setAttribute(name, value) { this[name] = value; },
       addEventListener() {}, appendChild() {}, replaceChildren() {}, matches:() => false,
     });
     return controls.get(id);
   }
-  const live = {live:true, tSat:new Date(stamp(10)), time:new Date(stamp(10)), goes:[]};
+  let live = {live:true, tSat:new Date(stamp(10)), time:new Date(stamp(10)), goes:[]};
   const window = {
     SFVisitor:() => ({}), addEventListener:(type, fn) => { events[type] = fn; },
     SFRENDER:{init:initMap, attach() {}, setRoutes() {}, home() {}, setWeather() {}, conditionAt:() => 'clear'},
@@ -41,9 +42,9 @@ function fixture(initMap = async () => {}, archive = [ref(0),ref(1)], auto = fal
   };
   vm.runInNewContext(app, {window, document:{
     getElementById:control, createElement:() => control('element'), addEventListener() {},
-  }, SFRECENT:{list:(_after, _live, callback) => { announceNewest = callback; return recent.promise; }, maxAge:() => Infinity},
+  }, SFRECENT:{list:(_after, _live, callback) => { announceNewest = callback; return catalog.promise; }, maxAge:() => Infinity},
   Date:class extends Date { static now() { return Date.parse(stamp(12)); } },
-  URLSearchParams, location:{search:''}, fetch:async url => ({
+  URLSearchParams, AbortSignal, location:{search:''}, fetch:async url => ({
     ok:true, json:async () => {
       if (url.includes('index.json')) return {version:1, hours:archive.map(r=>({
         hour:r.slot.slice(0,13), version:'1', slots:[r.slot],
@@ -54,89 +55,107 @@ function fixture(initMap = async () => {}, archive = [ref(0),ref(1)], auto = fal
       return {frames:Object.fromEntries(archive.filter(r=>r.slot.startsWith(hour))
         .map(r=>[new Date(r.slot).getUTCMinutes(),r])), echoes:{}};
     },
-  }), requestAnimationFrame() {}, setInterval() {}, clearTimeout() {}, setTimeout() {}});
+  }), requestAnimationFrame() {}, setInterval(fn,delay) {intervals.push({fn,delay});}, clearTimeout() {}, setTimeout(fn,delay) {timers.push({fn,delay}); return timers.length;}});
   function key(key) { events.keydown({key, target:control('map'), preventDefault() {}}); }
-  return {window, control, recent, reads, key, archiveRequests,
+  return {window, control, recent, reads, key, archiveRequests, timers,
+    refreshWith(minute, refs) {
+      live = {...live, tSat:new Date(stamp(minute)), time:new Date(stamp(minute))};
+      catalog = deferred();
+      catalog.resolve(refs);
+      intervals.find(t=>t.delay===60000).fn();
+    },
     finish:minute => reads.get(stamp(minute)).resolve(),
     announce:() => announceNewest([ref(8), ref(9)].map(r=>({...r,direct:true}))),
     populate:() => recent.resolve([ref(6),ref(7),ref(8),ref(9)].map(r=>({...r,direct:true}))),
   };
 }
 
-test('rapid arrows count from the newest scan while the recent catalog is pending', async () => {
+test('the loader waits for the complete catalog and final decode before enabling navigation', async () => {
   const f = fixture();
   await settle();
-  f.key('ArrowLeft');
-  f.key('ArrowLeft');
-  f.key('ArrowLeft');
-  assert.match(f.control('historyStatus').textContent, /3 observations back/);
-  f.key('ArrowRight');
-  assert.match(f.control('historyStatus').textContent, /2 observations back/);
-  f.populate();
-  await settle();
-  assert.equal(Number(f.control('scrub').value), 4);
-  f.finish(8);
-  await settle();
-  assert.equal(f.window.SFSTATE.tSat.toISOString(), stamp(8));
-  // Its predecessor is still loading. Move again, then return to live before it finishes.
-  f.key('ArrowLeft');
-  assert.match(f.control('historyStatus').textContent, /Loading/);
-  f.key('ArrowRight');
-  f.key('ArrowRight');
-  f.key('ArrowRight');
-  f.finish(7);
-  await settle();
-  assert.ok(f.window.SFSTATE.live);
-  assert.equal(f.control('scrub')['aria-valuetext'], 'Live');
-});
-
-test('returning to live cancels a pending step before the recent catalog arrives', async () => {
-  const f = fixture();
-  await settle();
-  f.key('ArrowLeft');
-  f.key('ArrowRight');
-  f.populate();
-  await settle();
-  assert.equal(f.control('scrub')['aria-valuetext'], 'Live');
-  assert.ok(f.window.SFSTATE.live);
-});
-
-test('the two newest observations are decoded before either arrow press or the full catalog', async () => {
-  const f = fixture();
-  await settle();
-  assert.ok(f.window.SFSTATE.live);
   f.announce();
   await settle();
-  const first = f.reads.get(stamp(9)), second = f.reads.get(stamp(8));
-  assert.ok(first && second);
-  first.resolve();
-  second.resolve();
+  f.finish(9);
+  f.finish(8);
   await settle();
   assert.ok(f.window.SFSTATE.live);
+  assert.equal(f.control('startup').hidden, false);
+  assert.ok(f.control('scrub').disabled);
   f.key('ArrowLeft');
-  await settle();
-  assert.equal(f.window.SFSTATE.tSat.toISOString(), stamp(9));
-  f.key('ArrowLeft');
-  await settle();
-  assert.equal(f.window.SFSTATE.tSat.toISOString(), stamp(8));
+  assert.ok(f.window.SFSTATE.live);
   f.populate();
   await settle();
-  assert.equal(f.window.SFSTATE.tSat.toISOString(), stamp(8));
-  assert.equal(Number(f.control('scrub').max) - Number(f.control('scrub').value), 2);
-  assert.equal(f.reads.get(stamp(9)), first);
-  assert.equal(f.reads.get(stamp(8)), second);
-});
-
-test('a failed overview releases the loader and shows the map retry message', async () => {
-  const f = fixture(async () => { throw Error('missing overview tile'); });
+  f.finish(6);
+  await settle();
+  assert.equal(f.control('startup').hidden, false);
+  assert.match(f.control('startupStatus').textContent, /5\/6/);
+  f.finish(7);
   await settle();
   assert.equal(f.control('startup').hidden, true);
-  assert.match(f.control('summary').textContent, /Refresh to try again/);
+  assert.equal(f.control('scrub').disabled, false);
+  // Quick arrows can immediately use the cached history in either direction.
+  f.key('ArrowLeft'); f.key('ArrowLeft'); f.key('ArrowLeft'); f.key('ArrowRight');
+  await settle();
+  assert.equal(f.window.SFSTATE.tSat.toISOString(), stamp(8));
+  f.key('ArrowRight'); f.key('ArrowRight');
+  assert.ok(f.window.SFSTATE.live);
+});
+
+test('a later refresh keeps the ready window usable until the new scan is decoded', async () => {
+  const f = fixture();
+  await settle();
+  f.recent.resolve([]);
+  await settle();
+  const scrub = f.control('scrub');
+  assert.equal(f.control('startup').hidden,true);
+  assert.equal(Number(scrub.max),2);
+  f.refreshWith(11,[{...ref(10),direct:true}]);
+  await settle();
+  assert.equal(f.control('startup').hidden,true);
+  assert.equal(Number(scrub.max),2);
+  f.key('ArrowLeft');
+  await settle();
+  assert.equal(f.window.SFSTATE.tSat.toISOString(),stamp(1));
+  f.finish(10);
+  await settle();
+  assert.equal(Number(scrub.max),3);
+  assert.equal(f.window.SFSTATE.tSat.toISOString(),stamp(1));
+  f.key('ArrowRight');
+  await settle();
+  assert.equal(f.window.SFSTATE.tSat.toISOString(),stamp(10));
+});
+
+test('a failed decode keeps the loader up until a retry succeeds', async () => {
+  const f = fixture();
+  await settle();
+  f.populate();
+  await settle();
+  f.reads.get(stamp(9)).reject(Error('connection lost'));
+  f.reads.delete(stamp(9));
+  f.finish(8);
+  await settle();
+  f.finish(6);
+  f.finish(7);
+  await settle();
+  assert.equal(f.control('startup').hidden,false);
+  f.timers.find(t=>t.delay===5000).fn();
+  await settle();
+  f.finish(9);
+  await settle();
+  assert.equal(f.control('startup').hidden,true);
+});
+
+test('a failed overview leaves the retry message on the loader', async () => {
+  const f = fixture(async () => { throw Error('missing overview tile'); });
+  await settle();
+  assert.equal(f.control('startup').hidden, false);
+  assert.match(f.control('startupStatus').textContent, /Refresh to try again/);
   assert.equal(f.window.SFSTATE, undefined);
 });
 
 test('history includes the one-hour boundary and excludes older observations', async () => {
   const f = fixture(undefined, [ref(-49), ref(-48), ref(0), ref(10)]);
+  f.recent.resolve([]);
   await settle();
   const scrub = f.control('scrub');
   assert.equal(Number(scrub.max), 2);
@@ -151,10 +170,10 @@ test('history includes the one-hour boundary and excludes older observations', a
 });
 
 test('an old archive leaves playback disabled until recent scans arrive', async () => {
-  const f = fixture(undefined, [ref(-1700), ref(-49)]);
+  const f = fixture(undefined, [ref(-1700), ref(-49)], true);
   await settle();
   assert.ok(f.control('play').disabled);
-  assert.equal(Number(f.control('scrub').max), 0);
+  assert.equal(Number(f.control('scrub').max || 0), 0);
   f.populate();
   await settle();
   assert.equal(f.control('play').disabled, false);
