@@ -104,6 +104,10 @@
   #zoom button { width: 44px; height: 44px; padding: 0; font-size: 20px; }
   #locate { display: grid; place-items: center; }
   #locate:disabled { opacity: .65; cursor: wait; }
+  #neighborhoodLabels { position: absolute; inset: 0; pointer-events: none; user-select: none; }
+  #neighborhoodLabels span { position: absolute; transform: translate(-50%, -50%); pointer-events: none; font-size: 10px; line-height: 14px;
+                 letter-spacing: .08em; text-transform: uppercase; padding: 0 4px; border-radius: 2px; color: var(--ink);
+                 background: var(--card); white-space: nowrap; box-shadow: 0 0 0 1px rgba(29, 42, 58, .14); }
   #locationDot { position: absolute; top: 0; left: 0; width: 34px; height: 38px;
     margin: -38px 0 0 -17px; image-rendering: pixelated; pointer-events: none; }
   #locationStatus { position: absolute; bottom: 72px; left: 50%; transform: translateX(-50%);
@@ -151,13 +155,14 @@
 </div>
 <script async src="loading.js?v=232df4c4c3c3"></script>
 <div id="stage"><canvas id="map"></canvas>
+  <div id="neighborhoodLabels" hidden></div>
   <img id="locationDot" src="location-pin.png" width="34" height="38" alt="Your location" hidden>
   <p id="locationStatus" class="card" role="status"></p>
 </div>
 <header class="card control-panel">
   <details id="mapPanel" open>
   <summary class="heading" aria-label="San Francisco map controls"><h1>San Francisco</h1></summary>
-  <div class="observationHeading"><p id="now">&nbsp;</p><span class="views"><button class="view-button" type="button" id="satellite" aria-controls="map" aria-pressed="false" hidden>Satellite</button><button class="view-button" type="button" id="radar" aria-controls="map" aria-pressed="false" hidden>Radar</button></span></div>
+  <div class="observationHeading"><p id="now">&nbsp;</p><span class="views"><button class="view-button" type="button" id="neighborhoods" aria-controls="neighborhoodLabels" aria-pressed="false">Neighborhoods</button><button class="view-button" type="button" id="satellite" aria-controls="map" aria-pressed="false" hidden>Satellite</button><button class="view-button" type="button" id="radar" aria-controls="map" aria-pressed="false" hidden>Radar</button></span></div>
   <section id="timeline" aria-label="Weather history for the last hour">
     <div id="transport"><button type="button" id="play" disabled>Play</button>
       <input id="scrub" type="range" aria-label="Observation time" aria-keyshortcuts="ArrowLeft ArrowRight" min="0" max="0" value="0" disabled>
@@ -217,6 +222,6 @@
 <script src="currents.js?v=210f1dd52e79"></script>
 <script src="swell.js?v=c3652e85fc1e"></script>
 <script src="render.js?v=1e3adce9eac6"></script>
-<script src="app.js?v=f2c280d6a0ae"></script>
+<script src="app.js?v=673a1db89ebe"></script>
 </body>
 </html>

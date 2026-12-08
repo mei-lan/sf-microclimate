@@ -5,6 +5,70 @@
   const $ = id => document.getElementById(id);
   const canvas = $('map'), stage = $('stage');
 
+  const nearbyPlaces = [   // west to east
+    ['Ocean Beach', 37.760, -122.509], ['Outer Sunset', 37.755, -122.494], ['Outer Richmond', 37.778, -122.494],
+    ['Lake Merced', 37.724, -122.490], ['Golden Gate Bridge', 37.8199, -122.4783], ['Inner Sunset', 37.762, -122.468],
+    ['Inner Richmond', 37.780, -122.465], ['Presidio', 37.798, -122.466], ['West Portal', 37.740, -122.466],
+    ['Twin Peaks', 37.752, -122.447], ['Haight', 37.770, -122.446], ['Marina', 37.803, -122.437],
+    ['Castro', 37.761, -122.435], ['Pacific Heights', 37.792, -122.435], ['Noe Valley', 37.750, -122.433],
+    ['Excelsior', 37.722, -122.432], ['Mission', 37.760, -122.415], ['Bernal Heights', 37.741, -122.415],
+    ['North Beach', 37.801, -122.409], ['SoMa', 37.778, -122.405], ['Downtown', 37.794, -122.400],
+    ['Potrero Hill', 37.760, -122.398], ['Bayview', 37.730, -122.390], ['Dogpatch', 37.760, -122.389],
+    ['Treasure Island', 37.823, -122.371],
+  ];
+  // Keep the whole-city view sparse.
+  const citywidePlaces = [['Pacific Ocean', 37.765, -122.583], ['Ocean Beach', 37.758, -122.510], ['Sunset', 37.753, -122.490], ['Richmond', 37.779, -122.490], ['Downtown', 37.783, -122.397],
+    ['Mission', 37.757, -122.418], ['Bayview', 37.730, -122.388]];
+
+  const neighborhoodLayer = $('neighborhoodLabels');
+  const neighborhoodToggle = $('neighborhoods');
+  const placeLabels = [];
+  let lastLabelView = '';
+
+  function setNeighborhoods(visible) {
+    if (visible && !placeLabels.length) {
+      for (const [near, places] of [[false, citywidePlaces], [true, nearbyPlaces]]) {
+        for (const [name, lat, lon] of places) {
+          const el = document.createElement('span');
+          el.textContent = name;
+          el.hidden = true;
+          neighborhoodLayer.appendChild(el);
+          placeLabels.push({ el, lat, lon, near });
+        }
+      }
+    }
+    neighborhoodLayer.hidden = !visible;
+    neighborhoodToggle.setAttribute('aria-pressed', String(visible));
+    lastLabelView = '';
+  }
+  neighborhoodToggle.onclick = () => {
+    setNeighborhoods(neighborhoodLayer.hidden);
+    try { localStorage.setItem('sf-neighborhoods', String(!neighborhoodLayer.hidden)); } catch (_) {}
+  };
+  try { setNeighborhoods(localStorage.getItem('sf-neighborhoods') === 'true'); } catch (_) {}
+
+  function positionNeighborhoods() {
+    if (neighborhoodLayer.hidden) return;
+    const width = stage.clientWidth, height = stage.clientHeight, dpr = window.devicePixelRatio || 1;
+    const view = [R.cam.x, R.cam.y, R.cam.z, width, height, dpr, mode].join('/');
+    if (view === lastLabelView) return;
+    lastLabelView = view;
+    const near = R.cam.z / dpr >= 5, occupied = [];
+    for (const { el, lat, lon, near: detail } of placeLabels) {
+      el.hidden = true;
+      if (detail !== near) continue;
+      const lift = el.textContent === 'Golden Gate Bridge' ? 30 : near ? 4 : 12;
+      const [x, y] = R.llToScreen(lat, lon, lift, mode);
+      const halfWidth = 5 + el.textContent.length * 3.5;
+      if (x < halfWidth || x > width - halfWidth || y < 8 || y > height - 8) continue;
+      if (occupied.some(box => Math.abs(y - box.y) < 16 && Math.abs(x - box.x) < halfWidth + box.halfWidth)) continue;
+      occupied.push({ x, y, halfWidth });
+      el.style.left = x + 'px';
+      el.style.top = y + 'px';
+      el.hidden = false;
+    }
+  }
+
   const params = new URLSearchParams(location.search);
   let scene = params.get('scene') || '';
   const fixed = params.get('at');            // e.g. ?at=2026-07-04T07:30 (local) for testing the light
@@ -151,6 +215,7 @@
     last = ms;
     const info = R.frame(still ? Number(still) : ms / 1000, clock(), mode);
     if (!info) return;
+    positionNeighborhoods();
     if (userPosition) {
       const [x, y] = R.llToScreen(...userPosition, 0, mode);
       locationDot.style.transform = `translate(${x}px, ${y}px)`;
