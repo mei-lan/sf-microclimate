@@ -866,7 +866,7 @@
      and trees do not, or the streets behind them would show nothing at all. */
   const hideTol = () => Math.round(2.5 * S);
   /* One path onto the picture. dash > 0 draws it dotted: `dash` steps on, `dash` steps off. */
-  function strokeLine(out, l, c, thick, dash) {
+  function strokeLine(out, l, c, thick, dash, offset = 0) {
     const OXs = OX1 * S, TOPs = TOP1 * S, tol = hideTol(), rows = bh + ext;
     let px = 0, py = 0, n = 0;
     for (let i = 0; i < l.length; i += 2) {
@@ -878,7 +878,7 @@
           if (qx >= 0 && qy >= 0 && qx < bw && qy < rows && !(dash && (n % (2 * dash)) >= dash)) {
             const g0 = gbuf[qy * bw + qx], s0 = g0 < 0 ? 0 : g0 & 255;
             for (let w = 0; w < thick; w++) {
-              const yy = qy - s0 - w;
+              const yy = qy - s0 - w + offset;
               if (yy < 0 || yy >= bh) continue;
               const k = yy * bw + qx;
               if (hbuf[k] > s0 + ((mbuf[k] & 16) ? 0 : tol)) continue;
@@ -928,6 +928,25 @@
         const d = pathDist(u, v, a.line);
         if (d < NEAR && dMain > d + CLEAR) use(r, a.m);
       }
+    }
+  }
+  // Invert the drawing's ground projection at the viewport edges. Allow room for
+  // terrain that rises into view from below, then clip to the city artwork.
+  function trafficBounds() {
+    const [left, top] = toMap(0, 0), [right, bottom] = toMap(vw/dpr, vh/dpr);
+    const a = (left-OX1)/4, b = (right-OX1)/4, c = (top-TOP1)/2, d = (bottom+64-TOP1)/2;
+    const [north, west] = uvToLL(Math.max(0,(a+c)/2), Math.max(0,(c-b)/2));
+    const [south, east] = uvToLL(Math.min(NC,(b+d)/2), Math.min(NC,(d-a)/2));
+    return {north,south,east,west};
+  }
+  function drawTraffic(out) {
+    if (!wx.live || !window.SFTraffic) return;
+    for (const {severity,uv} of SFTraffic.lines) {
+      const style = SFTraffic.styles[severity];
+      const width = S === 4 ? (severity >= 3 ? 3 : 2) : 1;
+      // Leave the centre of a selected Muni route visible at street zoom.
+      const offset = S === 4 && (routeState.only || routeState.on) ? width : 0;
+      strokeLine(out, uv, style.color, width, style.dash, offset);
     }
   }
   function drawRoutes(out, list) {
@@ -1008,6 +1027,7 @@
     } else {
       drawGround(out, g, tSec, swell);
       drawWaterMotion(out, tSec, wx.tSat || wx.time || when);
+      drawTraffic(out);
       drawFog(out, g);
       drawRain(out, g, tSec);
       drawVehicles(out, g, Date.now());
@@ -1077,5 +1097,5 @@
   }
 
   window.SFRENDER = { get ready(){return !!ctx && !!L1;}, init, attach, resize, setWeather, frame, pick, landingAt, localConditions, conditionAt, llToUV, llToScreen, cam, setView,
-                      zoomAt, home, fitZoom, toMap, levelFor, setRoutes, routes: routeState, setTileBase: b => { tileBase = b; } };
+                      zoomAt, home, fitZoom, toMap, levelFor, trafficBounds, setRoutes, routes: routeState, setTileBase: b => { tileBase = b; } };
 })();

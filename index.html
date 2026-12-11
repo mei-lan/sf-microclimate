@@ -143,6 +143,13 @@
     background: #fff1cf; border-top: 3px solid #426c77; color: #263e4a; }
   #loadingSource strong { font-size: 14px; }
   #loadingSource small { font-size: 11px; line-height: 1.4; }
+  #trafficPanel { margin: 5px 0; font-size: 12px; }
+  #trafficLegend span { display: inline-block; margin-right: 7px; }
+  #trafficLegend span::before { content: ""; display: inline-block; width: 12px; margin-right: 3px; vertical-align: middle; border-top: 3px solid; }
+  #trafficLegend .slow::before { border-color: #f7b130; border-style: dashed none none; }
+  #trafficLegend .heavy::before { border-color: #e25e1c; }
+  #trafficLegend .crawl::before { border-color: #9b273d; border-width: 4px; }
+  #trafficLegend .closed::before { border-color: #602d6c; border-style: dashed none none; }
 </style>
 </head>
 <body>
@@ -162,7 +169,12 @@
 <header class="card control-panel">
   <details id="mapPanel" open>
   <summary class="heading" aria-label="San Francisco map controls"><h1>San Francisco</h1></summary>
-  <div class="observationHeading"><p id="now">&nbsp;</p><span class="views"><button class="view-button" type="button" id="neighborhoods" aria-controls="neighborhoodLabels" aria-pressed="false">Neighborhoods</button><button class="view-button" type="button" id="satellite" aria-controls="map" aria-pressed="false" hidden>Satellite</button><button class="view-button" type="button" id="radar" aria-controls="map" aria-pressed="false" hidden>Radar</button></span></div>
+  <div class="observationHeading"><p id="now">&nbsp;</p><span class="views"><button class="view-button" type="button" id="trafficToggle" aria-controls="map trafficPanel" aria-pressed="false">Traffic</button><button class="view-button" type="button" id="neighborhoods" aria-controls="neighborhoodLabels" aria-pressed="false">Neighborhoods</button><button class="view-button" type="button" id="satellite" aria-controls="map" aria-pressed="false" hidden>Satellite</button><button class="view-button" type="button" id="radar" aria-controls="map" aria-pressed="false" hidden>Radar</button></span></div>
+  <div id="trafficPanel" hidden>
+    <form id="trafficSetup" hidden><label>TomTom key <input id="trafficKey" type="password" required autocomplete="off" size="18"></label> <button>Connect</button></form>
+    <div id="trafficLegend" hidden><span class="slow">Slower</span> <span class="heavy">Heavy</span> <span class="crawl">Crawling</span> <span class="closed">Closed</span></div>
+    <small id="trafficStatus" role="status"></small>
+  </div>
   <section id="timeline" aria-label="Weather history for the last hour">
     <div id="transport"><button type="button" id="play" disabled>Play</button>
       <input id="scrub" type="range" aria-label="Observation time" aria-keyshortcuts="ArrowLeft ArrowRight" min="0" max="0" value="0" disabled>
@@ -196,7 +208,7 @@
 })();
 </script>
 <p id="credits" class="card">Map drawn from © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors and
-  <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Mapzen terrain tiles</a>. Fog and sun from NOAA GOES-18 scan files; rain from NOAA MRMS radar. Transit positions and Muni route lines from 511 SF Bay via Catenary Maps.
+  <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Mapzen terrain tiles</a>. Fog and sun from NOAA GOES-18 scan files; rain from NOAA MRMS radar. Traffic flow © <a href="https://www.tomtom.com/">TomTom</a>. Transit positions and Muni route lines from 511 SF Bay via Catenary Maps.
   Stop locations and routes from agency GTFS feeds via <a href="https://mobilitydatabase.org/">Mobility Database</a> and 511 via Catenary.
   Recent satellite files are read with <a href="https://github.com/usnistgov/h5wasm">NIST h5wasm</a>. Water glints follow <a href="https://tidesandcurrents.noaa.gov/noaacurrents/predictions.html?id=SFB1203_18">NOAA tidal-current predictions</a> interpolated between stations for the displayed time. Motion is exaggerated. Ocean Beach breakers follow the period and direction of swell measured by the <a href="https://cdip.ucsd.edu/m/products/sea_swell/?stn=142p1">Scripps San Francisco Bar buoy</a>. Crest spacing and nearshore bending are approximate. The fog layer requires a liquid cloud top at or below 1,500 m above sea level and a matching infrared or daylight signal. The map draws low clouds at an assumed height over the terrain.</p>
 <div id="zoom" class="control-panel" role="group" aria-label="Map navigation">
@@ -221,7 +233,9 @@
 <script src="routes.js?v=239ae9556677"></script>
 <script src="currents.js?v=210f1dd52e79"></script>
 <script src="swell.js?v=c3652e85fc1e"></script>
-<script src="render.js?v=1e3adce9eac6"></script>
-<script src="app.js?v=673a1db89ebe"></script>
+<script src="vendor/traffic-vector.js?v=851a2ecb5541"></script>
+<script src="traffic.js?v=7ea2f4e78256"></script>
+<script src="render.js?v=cf74c23df5ab"></script>
+<script src="app.js?v=add5d0f48f43"></script>
 </body>
 </html>

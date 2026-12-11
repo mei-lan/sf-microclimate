@@ -207,12 +207,47 @@
 
   // ---- frame loop ---------------------------------------------------------------------------
   let last = 0, lastInput = 0, lastSkyKey = '';
+  let trafficOn = params.get('traffic') === '1', lastTrafficCheck = -Infinity, trafficActive = false;
+  function syncTraffic(ms) {
+    const live = !!current?.live && !historyOpen && !mode && !document.hidden;
+    const button = $('trafficToggle'), service = window.SFTraffic;
+    button.disabled = !live;
+    const visible = live && trafficOn;
+    button.setAttribute('aria-pressed', String(visible));
+    $('trafficPanel').hidden = !visible;
+    $('trafficSetup').hidden = service.hasKey && !service.keyRejected;
+    $('trafficLegend').hidden = !service.hasKey;
+    if (!visible || !service.hasKey) {
+      if (trafficActive) service.stop();
+      trafficActive = false;
+    } else if (ms - lastTrafficCheck >= 500 || !trafficActive) {
+      lastTrafficCheck = ms;
+      trafficActive = true;
+      service.update(R.trafficBounds(), R.cam.z / (window.devicePixelRatio || 1) >= 6 ? 13 : 11);
+    }
+    const message = service.keyRejected ? 'Traffic key rejected. Check its domain and Traffic API access.' : service.hasKey ? service.status : 'Use a key with Traffic API access for this visit.';
+    if ($('trafficStatus').textContent !== message) $('trafficStatus').textContent = message;
+  }
+  $('trafficToggle').onclick = () => {
+    trafficOn = !trafficOn;
+    syncTraffic(performance.now());
+  };
+  $('trafficSetup').onsubmit = event => {
+    event.preventDefault();
+    const input = $('trafficKey');
+    if (!input.value.trim()) return;
+    window.SFTraffic.setKey(input.value);
+    input.value = '';
+    syncTraffic(performance.now());
+  };
+  document.addEventListener('visibilitychange', () => syncTraffic(performance.now()));
   let shownSwell;
   function loop(ms) {
     requestAnimationFrame(loop);
     const busy = ms - lastInput < 400;
     if ($('startup').hidden === false || document.hidden || (!busy && ms - last < 95)) return;
     last = ms;
+    syncTraffic(ms);
     const info = R.frame(still ? Number(still) : ms / 1000, clock(), mode);
     if (!info) return;
     positionNeighborhoods();
