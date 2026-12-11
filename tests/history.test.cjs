@@ -13,7 +13,7 @@ const deferred = () => {
 const stamp = minute => new Date(Date.UTC(2026, 10, 29, 20, minute)).toISOString();
 const ref = minute => ({slot:stamp(minute), sat:stamp(minute), ms:Date.parse(stamp(minute)), goes:[]});
 
-function fixture(initMap = async () => {}, archive = [ref(0),ref(1)], auto = false) {
+function fixture(initMap = async () => {}, archive = [ref(0),ref(1)], auto = false, search = '') {
   const recent = deferred(), reads = new Map(), controls = new Map(), events = {};
   const archiveRequests = [];
   let announceNewest, catalog = recent;
@@ -44,7 +44,7 @@ function fixture(initMap = async () => {}, archive = [ref(0),ref(1)], auto = fal
     getElementById:control, createElement:() => control('element'), addEventListener() {},
   }, SFRECENT:{list:(_after, _live, callback) => { announceNewest = callback; return catalog.promise; }, maxAge:() => Infinity},
   Date:class extends Date { static now() { return Date.parse(stamp(12)); } },
-  URLSearchParams, AbortSignal, location:{search:''}, fetch:async url => ({
+  URLSearchParams, AbortSignal, location:{search}, fetch:async url => ({
     ok:true, json:async () => {
       if (url.includes('index.json')) return {version:1, hours:archive.map(r=>({
         hour:r.slot.slice(0,13), version:'1', slots:[r.slot],
@@ -143,6 +143,27 @@ test('a failed decode keeps the loader up until a retry succeeds', async () => {
   f.finish(9);
   await settle();
   assert.equal(f.control('startup').hidden,true);
+});
+
+test('the traffic link opens the live map while a missing history scan retries', async () => {
+  const f = fixture(undefined, [], false, '?traffic=1');
+  await settle();
+  assert.ok(f.window.SFSTATE.live);
+  assert.equal(f.control('startup').hidden, true);
+  f.recent.resolve([{...ref(9), direct:true}]);
+  await settle();
+  f.reads.get(stamp(9)).reject(Error('connection lost'));
+  f.reads.delete(stamp(9));
+  await settle();
+  assert.equal(f.control('startup').hidden, true);
+  assert.ok(f.control('scrub').disabled);
+  assert.match(f.control('historyStatus').textContent, /Retrying/);
+  f.timers.find(t=>t.delay===5000).fn();
+  await settle();
+  f.finish(9);
+  await settle();
+  assert.equal(f.control('scrub').disabled, false);
+  assert.ok(f.window.SFSTATE.live);
 });
 
 test('a failed overview leaves the retry message on the loader', async () => {

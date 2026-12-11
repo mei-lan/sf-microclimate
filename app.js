@@ -70,6 +70,7 @@
   }
 
   const params = new URLSearchParams(location.search);
+  const openWithTraffic = params.get('traffic') === '1';
   let scene = params.get('scene') || '';
   const fixed = params.get('at');            // e.g. ?at=2026-07-04T07:30 (local) for testing the light
   const still = params.get('still');         // freeze the animation clock (screenshots)
@@ -159,7 +160,7 @@
     if ((w.live || w.replay) && w.goes) updateFiles(w);
     elev = WX.sun(realClock(), 37.77, -122.44).elev;
     label(w);
-    if (scene) $('startup').hidden = true;
+    if (scene || (openWithTraffic && w.live)) $('startup').hidden = true;
   }
 
   let refreshing = false;
@@ -207,7 +208,7 @@
 
   // ---- frame loop ---------------------------------------------------------------------------
   let last = 0, lastInput = 0, lastSkyKey = '';
-  let trafficOn = params.get('traffic') === '1', lastTrafficCheck = -Infinity, trafficActive = false;
+  let trafficOn = openWithTraffic, lastTrafficCheck = -Infinity, trafficActive = false;
   function syncTraffic(ms) {
     const live = !!current?.live && !historyOpen && !mode && !document.hidden;
     const button = $('trafficToggle'), service = window.SFTraffic;
@@ -435,7 +436,10 @@
     if (!ref.path) return ref;
     const hour = await readHour(ref);
     const entry = hour.frames[new Date(ref.slot).getUTCMinutes()];
-    if (entry?.slot !== ref.slot) throw new Error('Scan unavailable');
+    if (entry?.slot !== ref.slot) {
+      hourCache.delete(ref.path);
+      throw new Error('Scan unavailable');
+    }
     return {...entry, echo: hour.echoes[entry.mrms]};
   }
 
@@ -457,6 +461,7 @@
   let candidates = [], queue = [], workers = 0, retryTimer = 0;
   function retryHistory(message) {
     if (!$('startup').hidden) $('startupStatus').textContent = message;
+    else if (!frames.length) $('historyStatus').textContent = 'Weather history unavailable. Retrying…';
     if (retryTimer) return;
     retryTimer = setTimeout(() => {
       retryTimer = 0;
