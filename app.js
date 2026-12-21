@@ -303,6 +303,7 @@
     pts.delete(ev.pointerId); pinch = 0;
     if (!pts.size) stage.classList.remove('drag');
     if (p && ev.type === 'pointerup' && moved < 6 && !mode) {
+      if (trafficActive && window.SFTraffic.inspect(p[0], p[1])) return;
       const {vehicle} = R.pick(p[0], p[1]);
       R.routes.only = vehicle && vehicle.route !== R.routes.only ? vehicle.route : null;
     }

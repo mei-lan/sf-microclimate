@@ -932,9 +932,9 @@
   }
   function drawTraffic(out) {
     if (!wx.live || !window.SFTraffic) return;
-    for (const {severity,uv} of SFTraffic.lines) {
+    for (const {severity,uv,route} of SFTraffic.lines) {
       const style = SFTraffic.styles[severity];
-      const width = S === 4 ? 3 : 2;
+      const width = route ? (S === 4 ? 4 : 3) : (S === 4 ? 3 : 2);
       // Leave the centre of a selected Muni route visible at street zoom.
       const offset = S === 4 && (routeState.only || routeState.on) ? width : 0;
       strokeLine(out, uv, style.color, width, style.dash, offset);

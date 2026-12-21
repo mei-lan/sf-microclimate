@@ -6,6 +6,6 @@ Map drawn from © OpenStreetMap contributors and Mapzen terrain tiles. Weather u
 
 The city opens as soon as its two overview tiles load. Live weather and the last hour of replay scans appear as they become available.
 
-[Traffic](https://mei-lan.github.io/sf-microclimate/?traffic=1) opens the [Waze Live Map](https://developers.google.com/waze/iframe) beside the city. The pixel map highlights [SFMTA street and lane closure permits](https://data.sf.gov/Transportation/Temporary-Street-Closures/8x25-yybr) during their scheduled hours. Actual closures may differ. Both sources load only when Traffic is enabled. No API key is needed.
+[Traffic](https://mei-lan.github.io/sf-microclimate/?traffic=1) colors freeway segments near [Caltrans PeMS](https://pems.dot.ca.gov/) sensors. Tap a colored segment to see speeds by direction. The browser reads [District 4 five-minute averages](https://pems.dot.ca.gov/feeds/D4/Data/5min/5minagg_latest.txt) via [cors.dev](https://cors.dev/). Speeds omit fully imputed stations and intervals starting over 30 minutes ago. Uncolored roads have no speed reading. The pixel map highlights [SFMTA street and lane closure permits](https://data.sf.gov/Transportation/Temporary-Street-Closures/8x25-yybr) during their scheduled hours. Actual closures may differ. Both sources load only when Traffic is enabled. No API key is needed.
 
 Run the tests with `node --test tests/*.test.cjs` from the published project directory.
