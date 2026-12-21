@@ -81,11 +81,18 @@ function grid(file, bounds, field = 'CMI', size = SIZE) {
 // Single-range GETs are CORS-enabled by NOAA. Use the catalog's byte count
 // instead of HEAD (the bucket permits GET from browsers). h5wasm then reads
 // only the HDF5 blocks that intersect the city in a large regional product.
-function rangeFile(FS,name,url,size) {
+async function rangeFile(FS,name,url,size) {
+  // Every file needs its header. Fetch the first blocks concurrently before
+  // h5wasm starts issuing synchronous reads for the individual city slices.
+  const blockSize=131072;
+  const header=await fetch(url,{
+    headers:{Range:'bytes=0-'+Math.min(size-1,blockSize-1)},signal:AbortSignal.timeout(12000)
+  });
+  if (header.status!==206) throw Error('NOAA range HTTP '+header.status);
+  const blocks=new Map([[0,new Uint8Array(await header.arrayBuffer())]]);
   FS.writeFile(name,new Uint8Array(0));
   const node=FS.lookupPath(name).node;
   node.usedBytes=size;
-  const blocks=new Map(), blockSize=131072;
   node.stream_ops={...node.stream_ops,read(stream,out,offset,length,position) {
     const count=Math.min(length,Math.max(0,size-position));
     for(let n=0;n<count;) {
@@ -109,7 +116,7 @@ async function readField(key, bytes, bounds, id, field) {
   const url='https://noaa-goes18.s3.amazonaws.com/'+key;
   let file;
   try {
-    if (key.split('/')[0].endsWith('C') && bytes) rangeFile(FS,name,url,bytes);
+    if (key.split('/')[0].endsWith('C') && bytes) await rangeFile(FS,name,url,bytes);
     else {
       const r=await fetch(url,{signal:AbortSignal.timeout(18000)});
       if (!r.ok) throw Error('NOAA scan HTTP '+r.status);

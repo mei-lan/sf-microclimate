@@ -108,12 +108,13 @@
 
   function label(w) {
     const d = realClock(), sf = { timeZone: 'America/Los_Angeles' };
-    const stale = w.live && Date.now()-w.tSat > SFRECENT.maxAge(w.sector);
+    const stale = w.live && w.tSat && Date.now()-w.tSat > SFRECENT.maxAge(w.sector);
     $('now').textContent = w.replay
       ? 'Replay · ' + d.toLocaleDateString('en-GB', { ...sf, day: 'numeric', month: 'long', year: 'numeric' })
         + ', ' + d.toLocaleTimeString([], { ...sf, hour: 'numeric', minute: '2-digit' }) + (w.radarOnly ? ' · real radar data' : ' · real satellite data')
       : w.live ? (stale ? 'Last scan · ' : 'Live · ')+(w.tSat ? scanTime.format(w.tSat) : fmt(d)) : 'Demo · made-up weather · ' + fmt(d);
     if (hourOverride != null) $('now').textContent = (w.live ? 'Live weather' : w.replay ? 'Replay weather' : 'Demo weather') + ' · light set to ' + hourText(hourOverride);
+    if (w.pending) $('now').textContent = w.pending;
     if (w.archived) $('now').textContent = 'Replay · ' + scanTime.format(w.time);
     $('satellite').hidden = !w.infrared;
     $('radar').hidden = !w.radarImage;
@@ -121,6 +122,7 @@
     $('radar').setAttribute('aria-pressed', String(mode === 'radar'));
     $('radarLegend').hidden = mode !== 'radar';
     $('scanLegend').hidden = mode !== 'satellite';
+    syncTraffic();
     if (mode === 'satellite') {
       $('now').textContent = w.tSat ? scanTime.format(w.tSat) : 'Scan time unavailable';
       $('summary').textContent = 'GOES-18 infrared · 10.3 µm · ' + (w.sector && w.sector !== 'conus' ? '1 min sector' : '5 min regional');
@@ -135,8 +137,9 @@
       if (w.tSat) parts.push('Satellite ' + fmt(w.tSat));
       if (w.tRadar) parts.push('radar ' + fmt(w.tRadar > now ? now : w.tRadar));
     }
-    if ((w.live || w.archived) && !w.cloudTop) parts.push('Fog assessment unavailable');
+    if (!w.pending && (w.live || w.archived) && !w.cloudTop) parts.push('Fog assessment unavailable');
     if (w.archived) parts.push(w.station ? w.station.id + ' ' + w.station.c + ' °C' : 'Surface temperature estimated');
+    if (w.pending) parts.push(w.pending);
     const ts = w.live && T && T.status();
     if (ts && ts.ok) parts.push(ts.count + ' buses and trains live');
     else if (ts && ts.error) parts.push('transit feed down');
@@ -160,7 +163,14 @@
     if ((w.live || w.replay) && w.goes) updateFiles(w);
     elev = WX.sun(realClock(), 37.77, -122.44).elev;
     label(w);
-    if (scene || (openWithTraffic && w.live)) $('startup').hidden = true;
+    $('startup').hidden = true;
+  }
+
+  // Show the city as soon as the artwork is ready. Empty grids leave all
+  // weather layers off until a real observation arrives.
+  function showBaseMap() {
+    const blank = () => new Float32Array(WX.WG * WX.WG);
+    showFrame({live:true, pending:'Loading fog…', time:new Date(), fog:blank(), cloud:blank(), rain:blank()});
   }
 
   let refreshing = false;
@@ -171,7 +181,9 @@
       const w = scene === 'replay' ? Object.assign(await WX.archiveFrame(window.SFREPLAY), {archived:false, replay:true})
         : scene === 'rainreplay' ? rainReplay()
         : scene === 'night' ? WX.demo('clear', clock())
-        : scene ? WX.demo(scene, clock()) : await WX.fetchLive();
+        : scene ? WX.demo(scene, clock()) : await WX.fetchLive(liveFrame ? null : scan => {
+          rendererReady.then(ok => { if (ok && current?.pending && !historyOpen) showFrame(scan); });
+        });
       if (!await rendererReady) return;
       if (w.live && w.tSat) {
         if (liveFrame?.motion && +liveFrame.tSat === +w.tSat) w.motion = liveFrame.motion;
@@ -189,9 +201,14 @@
       }
     } catch (e) {
       if (!await rendererReady) return;
-      $('startupStatus').textContent = 'Live weather unavailable. Retrying…';
-      if (!historyOpen) $('summary').textContent = 'Live data did not load (' + e.message + '). Retrying in a minute.';
-      setTimeout(refresh, 60000);
+      if (scene) {
+        $('startupStatus').textContent = 'Preview unavailable. Refresh to try again.';
+      } else if (current?.pending) {
+        current.pending = 'Fog unavailable · retrying';
+        label(current);
+      } else if (!historyOpen) {
+        $('summary').textContent = 'Weather update failed. Retrying in a minute.';
+      }
     } finally { refreshing = false; }
   }
   /* Radar is checked every minute, on its own, so rain shows up as soon as a new scan is out. */
@@ -208,47 +225,30 @@
 
   // ---- frame loop ---------------------------------------------------------------------------
   let last = 0, lastInput = 0, lastSkyKey = '';
-  let trafficOn = openWithTraffic, lastTrafficCheck = -Infinity, trafficActive = false;
-  function syncTraffic(ms) {
-    const live = !!current?.live && !historyOpen && !mode && !document.hidden;
-    const button = $('trafficToggle'), service = window.SFTraffic;
-    button.disabled = !live;
+  let trafficOn = openWithTraffic, trafficActive = false;
+  function syncTraffic() {
+    const live = !!current?.live && !historyOpen && !mode;
+    const button = $('trafficToggle');
+    button.disabled = !live || !window.SFTraffic;
+    if (!window.SFTraffic) return;
     const visible = live && trafficOn;
     button.setAttribute('aria-pressed', String(visible));
     $('trafficPanel').hidden = !visible;
-    $('trafficSetup').hidden = service.hasKey && !service.keyRejected;
-    $('trafficLegend').hidden = !service.hasKey;
-    if (!visible || !service.hasKey) {
-      if (trafficActive) service.stop();
-      trafficActive = false;
-    } else if (ms - lastTrafficCheck >= 500 || !trafficActive) {
-      lastTrafficCheck = ms;
-      trafficActive = true;
-      service.update(R.trafficBounds(), R.cam.z / (window.devicePixelRatio || 1) >= 6 ? 13 : 11);
-    }
-    const message = service.keyRejected ? 'Traffic key rejected. Check its domain and Traffic API access.' : service.hasKey ? service.status : 'Use a key with Traffic API access for this visit.';
-    if ($('trafficStatus').textContent !== message) $('trafficStatus').textContent = message;
+    if (trafficActive === visible) return;
+    trafficActive = visible;
+    if (visible) window.SFTraffic.start();
+    else window.SFTraffic.stop();
   }
   $('trafficToggle').onclick = () => {
     trafficOn = !trafficOn;
-    syncTraffic(performance.now());
+    syncTraffic();
   };
-  $('trafficSetup').onsubmit = event => {
-    event.preventDefault();
-    const input = $('trafficKey');
-    if (!input.value.trim()) return;
-    window.SFTraffic.setKey(input.value);
-    input.value = '';
-    syncTraffic(performance.now());
-  };
-  document.addEventListener('visibilitychange', () => syncTraffic(performance.now()));
   let shownSwell;
   function loop(ms) {
     requestAnimationFrame(loop);
     const busy = ms - lastInput < 400;
     if ($('startup').hidden === false || document.hidden || (!busy && ms - last < 95)) return;
     last = ms;
-    syncTraffic(ms);
     const info = R.frame(still ? Number(still) : ms / 1000, clock(), mode);
     if (!info) return;
     positionNeighborhoods();
@@ -459,25 +459,24 @@
 
   const ready = new Set();
   let candidates = [], queue = [], workers = 0, retryTimer = 0;
-  function retryHistory(message) {
-    if (!$('startup').hidden) $('startupStatus').textContent = message;
-    else if (!frames.length) $('historyStatus').textContent = 'Weather history unavailable. Retrying…';
+  function retryHistory() {
+    if (!frames.length) $('historyStatus').textContent = 'Weather history unavailable. Retrying…';
     if (retryTimer) return;
     retryTimer = setTimeout(() => {
       retryTimer = 0;
       updateTimeline(true);
       refreshRecent();
-    }, 5000);
+    }, 30000);
   }
   function checkReady() {
-    if (!liveFrame?.tSat || loadingArchive || lastRecent !== catalogKey()) return;
-    const count = candidates.filter(ref => ready.has(ref.ms)).length;
-    if (count < candidates.length) {
-      if (!$('startup').hidden) $('startupStatus').textContent = count + '/' + candidates.length + ' scans ready';
-      return;
-    }
-    if (frames !== candidates) publishWindow(candidates);
-    $('startup').hidden = true;
+    if (!liveFrame?.tSat) return;
+    const available = candidates.filter(ref => ready.has(ref.ms));
+    // Keep the selected instant and slider stable during playback. A missing
+    // scan must never lock out the other observations.
+    if (historyOpen && available.length < candidates.length) return;
+    if (!available.length && (candidates.length || loadingArchive || lastRecent !== catalogKey())) return;
+    if (frames.length !== available.length || frames.some((f,i) => f.ms !== available[i].ms)
+        || !available.length) publishWindow(available);
   }
   async function drain() {
     workers++;
@@ -491,7 +490,7 @@
             liveFrame.motion = WX.scanMotion(w, liveFrame);
             if (current === liveFrame && liveFrame.motion) R.setWeather(liveFrame);
           }
-        } catch (_) { retryHistory('Scan unavailable. Retrying…'); continue; }
+        } catch (_) { retryHistory(); continue; }
         checkReady();
       }
     } finally { workers--; }
@@ -575,16 +574,17 @@
     $('scrub').value = frames.length;
     $('scrub').setAttribute('aria-valuetext', 'Live');
     updateTimeline();
+    if (frames.length) publishWindow(frames);
     refreshRecent();
     if (liveFrame) showFrame(liveFrame);
-    else { current = window.SFSTATE = null; $('map').style.visibility = 'hidden'; refresh(); }
+    else refresh();
   }
 
   let published = [], recent = [], recentJob = null, lastRecent = '';
   function catalogKey() { return (published.at(-1)?.ms || 0) + '/' + Number(liveFrame.tSat); }
   const isRapid = f => !!f.path || (f.direct && f.sector !== 'conus');
   function updateTimeline(extendHistory = false) {
-    if (historyOpen && !extendHistory) return;
+    if (!liveFrame?.tSat || (historyOpen && !extendHistory)) return;
     const archivedMinutes = new Set(published.map(f => Math.floor(f.ms / 60000)));
     // The archive can catch up to (or pass) the live scan. Reserve the
     // live slider position for its scan, so Left always goes back in time.
@@ -596,7 +596,7 @@
     });
     preloadWindow();
   }
-  // Only fully decoded windows reach the controls, including on later live refreshes.
+  // Every position offered by the slider is already decoded.
   function publishWindow(nextFrames) {
     const selected = historyOpen ? frames[frameIndex] : null;
     if (!nextFrames.length) {
@@ -625,6 +625,7 @@
       frameIndex = index;
       $('scrub').max = frames.length;
       $('scrub').value = index;
+      if (playing) { resetPlaybackClock(); scheduleNext(); }
       return;
     }
     frames = nextFrames;
@@ -652,7 +653,7 @@
     recentJob = SFRECENT.list(0, live, refs => useRecent(refs, false), new Set(published.map(f => Math.floor(f.ms / 60000)))).then(refs => {
       lastRecent = key;
       useRecent(refs, true);
-    }).catch(() => { retryHistory('Checking observations again…'); }).finally(() => {
+    }).catch(() => { retryHistory(); }).finally(() => {
       recentJob = null;
       if (key !== catalogKey()) refreshRecent();
     });
@@ -715,18 +716,25 @@
       const [la, lo] = params.get('ll').split(',').map(Number);
       flyTo(la, lo, Number(params.get('z')) || 24);
     }
-    window.addEventListener('resize', () => { R.resize(); R.setView(R.cam.x, R.cam.y, R.cam.z); });
+    function resizeMap() {
+      const fitted = R.cam.z === R.fitZoom();
+      R.resize();
+      R.setView(R.cam.x, R.cam.y, fitted ? R.fitZoom() : R.cam.z);
+    }
+    window.addEventListener('resize', resizeMap);
+    if (window.ResizeObserver) new ResizeObserver(resizeMap).observe(stage);
+    if (!scene) showBaseMap();
     loadTimeline();
     setInterval(() => { if (!document.hidden) loadTimeline(); }, 5 * 60000);
     if (T) T.start();
     requestAnimationFrame(loop);
-    setInterval(() => { if (!scene && !document.hidden && (!liveFrame || $('startup').hidden)) refresh(); }, 60000);
+    setInterval(() => { if (!scene && !document.hidden) refresh(); }, 60000);
     setInterval(refreshRadar, 60 * 1000);
     setInterval(() => { if (current) label(current); }, 5 * 1000);
     document.addEventListener('visibilitychange', () => {
       if (document.hidden && playing) stopPlayback();
-      if (!document.hidden && !scene && liveFrame) {
-        if (Date.now() - liveFrame.time > 60000) refresh();
+      if (!document.hidden && !scene) {
+        if (!liveFrame || Date.now() - liveFrame.time > 60000) refresh();
         else preloadWindow();
       }
     });

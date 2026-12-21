@@ -1,82 +1,84 @@
-// TomTom relative-flow vector tiles. Set this to a domain-restricted browser key
-// for shared access, or enter a key for this visit using the Traffic control.
-const SF_TRAFFIC_PUBLIC_KEY = '';
+// Permitted closures belong on the city artwork. Waze supplies live congestion
+// in its own interactive view, loaded only while Traffic is on.
 window.SFTraffic = (() => {
-  const styles = [
-    {name: 'Free flow'},
-    {name: 'Slower', color: [247, 177, 48], dash: 2},
-    {name: 'Heavy', color: [226, 94, 28], dash: 0},
-    {name: 'Crawling', color: [155, 39, 61], dash: 0},
-    {name: 'Closed', color: [96, 45, 108], dash: 2}
-  ];
-  function level(speed, closed) {
-    if (closed === true) return 4;
-    if (!Number.isFinite(speed) || speed < 0 || speed > 1) return null;
-    return speed >= 0.75 ? 0 : speed >= 0.35 ? 1 : speed >= 0.15 ? 2 : 3;
-  }
-  function decode(bytes, x, y, z) {
-    const tile = new SFVectorTile.VectorTile(new SFVectorTile.Pbf(new Uint8Array(bytes)));
-    const layer = tile.layers['Traffic flow'], lines = [];
-    for (let i = 0; i < (layer?.length || 0); i++) {
-      const feature = layer.feature(i), p = feature.properties;
-      const severity = level(p.traffic_level, p.road_closure);
-      if (!severity || feature.type !== 2) continue;
-      const geometry = feature.toGeoJSON(x, y, z).geometry;
-      const paths = geometry.type === 'MultiLineString' ? geometry.coordinates : [geometry.coordinates];
-      for (const path of paths) {
-        lines.push({severity, uv: new Float32Array(path.flatMap(([lon, lat]) => window.SFRENDER.llToUV(lat, lon)))});
-      }
+  const $ = id => document.getElementById(id);
+  const styles = {
+    'all-lanes-closed': {color:[185,37,79], dash:0},
+    'some-lanes-closed': {color:[253,153,21], dash:3},
+  };
+  const dock = $('trafficDock'), frame = $('trafficFlow'), status = $('trafficStatus');
+  let lines = [], active = false, request, timer;
+
+  function closures(records, now) {
+    const paths = [];
+    for (const row of records) {
+      // DataSF's UTC fields are floating timestamps, without a trailing Z.
+      const start = Date.parse(row.start_utc + 'Z'), end = Date.parse(row.end_utc + 'Z');
+      const severity = row.veh_imp, points = row.shape?.coordinates;
+      if (row.status !== 'Permitted' || !(start <= now && now < end) ||
+          !Object.hasOwn(styles, severity) || row.shape?.type !== 'LineString' ||
+          !Array.isArray(points) || points.length < 2 || !points.every(p =>
+            Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]))) continue;
+      const uv = new Float32Array(points.flatMap(([lon,lat]) => window.SFRENDER.llToUV(lat,lon)));
+      paths.push({severity,uv});
     }
-    return lines;
+    return paths.sort((a,b) => styles[b.severity].dash - styles[a.severity].dash);
   }
-  function tiles(bounds, z) {
-    const n = 2 ** z;
-    const col = lon => Math.floor((lon + 180) / 360 * n);
-    const row = lat => Math.floor((1 - Math.asinh(Math.tan(lat * Math.PI / 180)) / Math.PI) / 2 * n);
-    const ids = [];
-    if (bounds.west > bounds.east || bounds.north < bounds.south) return ids;
-    for (let x = col(bounds.west); x <= col(bounds.east); x++)
-      for (let y = row(bounds.north); y <= row(bounds.south); y++) ids.push([z,x,y]);
-    return ids;
+
+  async function refresh() {
+    if (!active || document.hidden || request) return;
+    const controller = request = new AbortController();
+    const now = new Date().toISOString().slice(0,19);
+    const query = new URLSearchParams({
+      $where: "status='Permitted' AND start_utc <= '" + now + "' AND end_utc > '" + now + "'",
+      $select: 'status,start_utc,end_utc,veh_imp,shape', $limit:'5000'
+    });
+    try {
+      const r = await fetch('https://data.sf.gov/resource/8x25-yybr.json?' + query, {
+        signal:AbortSignal.any([controller.signal, AbortSignal.timeout(12000)])
+      });
+      if (!r.ok) throw Error('DataSF HTTP ' + r.status);
+      const data = await r.json();
+      if (controller !== request) return;
+      lines = closures(data, Date.now());
+      status.textContent = lines.length ? 'SFMTA permits' : 'No current SFMTA closures listed';
+    } catch (_) {
+      if (controller !== request) return;
+      lines = [];
+      status.textContent = 'Closures unavailable · retrying';
+    } finally {
+      if (controller === request) request = null;
+    }
   }
-  let key = SF_TRAFFIC_PUBLIC_KEY, active = '', generation = 0, controller, next = 0;
-  let lines = [], status = '', keyRejected = false;
-  const cache = new Map(), refreshMs = 120000;
+
+  function center() {
+    const map = window.SFRENDER, stage = $('stage');
+    const zoom = Math.max(11, Math.min(17, 11 + Math.round(Math.log2(map.cam.z / map.fitZoom()))));
+    const point = zoom === 11 ? null : map.landingAt(stage.clientWidth/2, stage.clientHeight/2, '');
+    const lat = (point?.lat ?? 37.77).toFixed(4), lon = (point?.lon ?? -122.44).toFixed(4);
+    const params = new URLSearchParams({lat,lon,zoom});
+    frame.src = 'https://embed.waze.com/iframe?' + params;
+    $('trafficLink').href = 'https://www.waze.com/live-map?ll=' + lat + '%2C' + lon + '&zoom=' + zoom;
+  }
+  $('trafficCenter').onclick = () => { dock.open = true; center(); };
+  function start() {
+    active = true;
+    center();
+    dock.hidden = false;
+    dock.open = true;
+    status.textContent = 'Loading closures…';
+    refresh();
+    timer = setInterval(refresh, 5*60000);
+  }
   function stop() {
-    generation++; controller?.abort(); controller = null;
-    active = ''; lines = []; status = ''; next = 0;
+    active = false;
+    clearInterval(timer);
+    request?.abort();
+    request = null;
+    lines = [];
+    dock.hidden = true;
+    frame.removeAttribute('src');
   }
-  async function update(bounds, zoom) {
-    if (!key || keyRejected) return;
-    const ids = tiles(bounds, zoom), id = ids.map(t => t.join('/')).join(';'), now = Date.now();
-    if (id === active && now < next) return;
-    stop();
-    const version = generation;
-    active = id; next = now + refreshMs;
-    controller = new AbortController();
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]);
-    for (const [k, entry] of cache) if (entry.until <= now) cache.delete(k);
-    status = 'Loading traffic…';
-    const results = await Promise.allSettled(ids.map(async ([z,x,y]) => {
-      const tileId = [z,x,y].join('/');
-      if (cache.has(tileId)) return cache.get(tileId).lines;
-      const url = new URL('https://api.tomtom.com/traffic/map/4/tile/flow/relative/' + tileId + '.pbf');
-      url.search = new URLSearchParams({key, margin: '0', tags: '[traffic_level,road_closure]'});
-      const response = await fetch(url, {signal});
-      if (!response.ok) throw Error(String(response.status));
-      const data = decode(await response.arrayBuffer(), x, y, z);
-      if (version === generation) cache.set(tileId, {lines:data, until:now + refreshMs});
-      return data;
-    }));
-    if (version !== generation) return;
-    const errors = results.filter(r => r.status === 'rejected');
-    lines = results.filter(r => r.status === 'fulfilled').flatMap(r => r.value).sort((a,b) => a.severity-b.severity);
-    const denied = errors.some(r => ['401','403'].includes(r.reason?.message));
-    status = denied ? 'Traffic key rejected. Check its domain and Traffic API access.' :
-      errors.length === ids.length && errors.length ? 'Traffic unavailable · retrying' :
-      errors.length ? 'Partial traffic coverage' : !ids.length ? 'Outside traffic area' : 'Traffic © TomTom';
-    if (denied) { keyRejected = true; next = Infinity; }
-  }
-  return {styles, level, decode, update, stop, get lines(){return lines;}, get status(){return status;},
-    get hasKey(){return !!key;}, get keyRejected(){return keyRejected;}, setKey(value){stop(); cache.clear(); keyRejected = false; key = value.trim();}};
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+  return {start,stop,styles,closures,get lines(){return lines;}};
 })();

@@ -930,20 +930,11 @@
       }
     }
   }
-  // Invert the drawing's ground projection at the viewport edges. Allow room for
-  // terrain that rises into view from below, then clip to the city artwork.
-  function trafficBounds() {
-    const [left, top] = toMap(0, 0), [right, bottom] = toMap(vw/dpr, vh/dpr);
-    const a = (left-OX1)/4, b = (right-OX1)/4, c = (top-TOP1)/2, d = (bottom+64-TOP1)/2;
-    const [north, west] = uvToLL(Math.max(0,(a+c)/2), Math.max(0,(c-b)/2));
-    const [south, east] = uvToLL(Math.min(NC,(b+d)/2), Math.min(NC,(d-a)/2));
-    return {north,south,east,west};
-  }
   function drawTraffic(out) {
     if (!wx.live || !window.SFTraffic) return;
     for (const {severity,uv} of SFTraffic.lines) {
       const style = SFTraffic.styles[severity];
-      const width = S === 4 ? (severity >= 3 ? 3 : 2) : 1;
+      const width = S === 4 ? 3 : 2;
       // Leave the centre of a selected Muni route visible at street zoom.
       const offset = S === 4 && (routeState.only || routeState.on) ? width : 0;
       strokeLine(out, uv, style.color, width, style.dash, offset);
@@ -1027,9 +1018,9 @@
     } else {
       drawGround(out, g, tSec, swell);
       drawWaterMotion(out, tSec, wx.tSat || wx.time || when);
-      drawTraffic(out);
       drawFog(out, g);
       drawRain(out, g, tSec);
+      drawTraffic(out);
       drawVehicles(out, g, Date.now());
       ctx.putImageData(img, 0, 0);
       drawClouds(g,tSec);
@@ -1080,13 +1071,13 @@
     return error<=1.5 ? best : null;
   }
   function localConditions(lat,lon,elev) {
-    if (!wx) return 'Waiting for observations';
+    if (!wx || wx.pending) return 'Waiting for observations';
     const kind=conditionAt(lat,lon,elev);
     const labels={rain:'Rain',fog:'Low cloud or fog',cloudy:'Cloudy',thin:'Thin cloud',sun:'Sunny',clear:'Clear night'};
     return labels[kind];
   }
   function conditionAt(lat, lon, elev) {
-    if (!wx) return null;
+    if (!wx || wx.pending) return null;
     const [u, v] = llToUV(lat, lon);
     const f = sampleFog(wx, u, v), c = sampleGrid(wx.cloud, u, v), r = sampleGrid(wx.rain, u, v);
     if (r > 0.12) return 'rain';
@@ -1097,5 +1088,5 @@
   }
 
   window.SFRENDER = { get ready(){return !!ctx && !!L1;}, init, attach, resize, setWeather, frame, pick, landingAt, localConditions, conditionAt, llToUV, llToScreen, cam, setView,
-                      zoomAt, home, fitZoom, toMap, levelFor, trafficBounds, setRoutes, routes: routeState, setTileBase: b => { tileBase = b; } };
+                      zoomAt, home, fitZoom, toMap, levelFor, setRoutes, routes: routeState, setTileBase: b => { tileBase = b; } };
 })();

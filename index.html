@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<link rel="preload" as="script" href="tiles/1/0_0.js?v=239ae9556677">
+<link rel="preload" as="script" href="tiles/1/1_0.js?v=239ae9556677">
 <title>San Francisco, right now</title>
 <style>
   :root { --ink: #1d2a3a; --soft: rgba(29, 42, 58, .66); --card: rgba(255, 255, 255, .9); }
@@ -143,13 +145,34 @@
     background: #fff1cf; border-top: 3px solid #426c77; color: #263e4a; }
   #loadingSource strong { font-size: 14px; }
   #loadingSource small { font-size: 11px; line-height: 1.4; }
-  #trafficPanel { margin: 5px 0; font-size: 12px; }
-  #trafficLegend span { display: inline-block; margin-right: 7px; }
-  #trafficLegend span::before { content: ""; display: inline-block; width: 12px; margin-right: 3px; vertical-align: middle; border-top: 3px solid; }
-  #trafficLegend .slow::before { border-color: #f7b130; border-style: dashed none none; }
-  #trafficLegend .heavy::before { border-color: #e25e1c; }
-  #trafficLegend .crawl::before { border-color: #9b273d; border-width: 4px; }
-  #trafficLegend .closed::before { border-color: #602d6c; border-style: dashed none none; }
+  header .views { flex-wrap: wrap; }
+  #trafficPanel { margin: 7px 0; font-size: 11px; }
+  #trafficPanel span { display: inline-block; margin-right: 8px; }
+  #trafficPanel span::before { content: ""; display: inline-block; width: 14px; margin-right: 4px; vertical-align: middle; border-top: 3px solid #b9254f; }
+  #trafficPanel .partial::before { border-top: 3px dashed #fd9915; }
+  #trafficDock { position: fixed; bottom: 56px; right: 10px; width: min(400px, calc(100vw - 20px)); }
+  #trafficDock summary { background: var(--band); color: var(--bandInk); padding: 10px; font-weight: bold; cursor: pointer; }
+  #trafficDock iframe { display: block; width: 100%; height: min(42dvh, 390px); border: none; background: var(--paper); }
+  #trafficDock div { display: flex; justify-content: space-between; align-items: center; padding: 4px 8px; font-size: 12px; }
+  #trafficDock a { color: inherit; }
+  #trafficCenter { background: var(--tile); color: inherit; border: 1px solid var(--panelEdge); padding: 5px; font: inherit; cursor: pointer; }
+  @media (min-width: 881px) {
+    body:has(#trafficDock[open]:not([hidden])) #stage { right: 408px; top: 120px; }
+  }
+  @media (max-width: 880px) and (min-height: 601px) {
+    body:has(#trafficDock[open]:not([hidden])) #stage {
+      top: 60px; bottom: calc(146px + clamp(145px, calc(100dvh - 464px), 36dvh));
+    }
+    body:has(#trafficDock[open]:not([hidden])):has(#mapPanel[open]) #stage { top: min(265px, 32dvh); }
+  }
+  @media (max-width: 880px) {
+    #trafficDock iframe { height: clamp(145px, calc(100dvh - 464px), 36dvh); }
+    #trafficDock { bottom: 68px; }
+  }
+  @media (max-height: 600px) and (max-width: 880px) {
+    #trafficDock[open] { bottom: 10px; z-index: 3; }
+    #trafficDock iframe { height: min(55dvh, 290px); }
+  }
 </style>
 </head>
 <body>
@@ -160,7 +183,7 @@
     <div id="loadingSource" aria-hidden="true"><strong>Satellite imagery</strong><small>NOAA GOES-18</small></div>
   </div>
 </div>
-<script async src="loading.js?v=232df4c4c3c3"></script>
+<script async src="loading.js"></script>
 <div id="stage"><canvas id="map"></canvas>
   <div id="neighborhoodLabels" hidden></div>
   <img id="locationDot" src="location-pin.png" width="34" height="38" alt="Your location" hidden>
@@ -169,10 +192,9 @@
 <header class="card control-panel">
   <details id="mapPanel" open>
   <summary class="heading" aria-label="San Francisco map controls"><h1>San Francisco</h1></summary>
-  <div class="observationHeading"><p id="now">&nbsp;</p><span class="views"><button class="view-button" type="button" id="trafficToggle" aria-controls="map trafficPanel" aria-pressed="false">Traffic</button><button class="view-button" type="button" id="neighborhoods" aria-controls="neighborhoodLabels" aria-pressed="false">Neighborhoods</button><button class="view-button" type="button" id="satellite" aria-controls="map" aria-pressed="false" hidden>Satellite</button><button class="view-button" type="button" id="radar" aria-controls="map" aria-pressed="false" hidden>Radar</button></span></div>
+  <div class="observationHeading"><p id="now">&nbsp;</p><span class="views"><button class="view-button" type="button" id="trafficToggle" aria-controls="map trafficPanel trafficDock" aria-pressed="false">Traffic</button><button class="view-button" type="button" id="neighborhoods" aria-controls="neighborhoodLabels" aria-pressed="false">Neighborhoods</button><button class="view-button" type="button" id="satellite" aria-controls="map" aria-pressed="false" hidden>Satellite</button><button class="view-button" type="button" id="radar" aria-controls="map" aria-pressed="false" hidden>Radar</button></span></div>
   <div id="trafficPanel" hidden>
-    <form id="trafficSetup" hidden><label>TomTom key <input id="trafficKey" type="password" required autocomplete="off" size="18"></label> <button>Connect</button></form>
-    <div id="trafficLegend" hidden><span class="slow">Slower</span> <span class="heavy">Heavy</span> <span class="crawl">Crawling</span> <span class="closed">Closed</span></div>
+    <span>Street closed</span><span class="partial">Lane closed</span>
     <small id="trafficStatus" role="status"></small>
   </div>
   <section id="timeline" aria-label="Weather history for the last hour">
@@ -207,8 +229,14 @@
   });
 })();
 </script>
+<details id="trafficDock" class="control-panel" hidden>
+  <summary>Live traffic · Waze</summary>
+  <iframe id="trafficFlow" title="Live traffic and incidents on Waze" referrerpolicy="no-referrer"></iframe>
+  <div><button type="button" id="trafficCenter">Match fog map</button>
+    <a id="trafficLink" target="_blank" rel="noopener noreferrer">Open in Waze ↗</a></div>
+</details>
 <p id="credits" class="card">Map drawn from © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors and
-  <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Mapzen terrain tiles</a>. Fog and sun from NOAA GOES-18 scan files; rain from NOAA MRMS radar. Traffic flow © <a href="https://www.tomtom.com/">TomTom</a>. Transit positions and Muni route lines from 511 SF Bay via Catenary Maps.
+  <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Mapzen terrain tiles</a>. Fog and sun from NOAA GOES-18 scan files; rain from NOAA MRMS radar. Live traffic from <a href="https://www.waze.com/live-map">Waze</a>. Street and lane closures show <a href="https://data.sf.gov/Transportation/Temporary-Street-Closures/8x25-yybr">SFMTA permits</a> in effect now. Actual closures may differ. Transit positions and Muni route lines from 511 SF Bay via Catenary Maps.
   Stop locations and routes from agency GTFS feeds via <a href="https://mobilitydatabase.org/">Mobility Database</a> and 511 via Catenary.
   Recent satellite files are read with <a href="https://github.com/usnistgov/h5wasm">NIST h5wasm</a>. Water glints follow <a href="https://tidesandcurrents.noaa.gov/noaacurrents/predictions.html?id=SFB1203_18">NOAA tidal-current predictions</a> interpolated between stations for the displayed time. Motion is exaggerated. Ocean Beach breakers follow the period and direction of swell measured by the <a href="https://cdip.ucsd.edu/m/products/sea_swell/?stn=142p1">Scripps San Francisco Bar buoy</a>. Crest spacing and nearshore bending are approximate. The fog layer requires a liquid cloud top at or below 1,500 m above sea level and a matching infrared or daylight signal. The map draws low clouds at an assumed height over the terrain.</p>
 <div id="zoom" class="control-panel" role="group" aria-label="Map navigation">
@@ -222,20 +250,19 @@
   <span id="scenes" class="card"><button id="creditsBtn">Credits</button></span>
 </footer>
 <script>window.SFVER='239ae9556677';</script>
-<script src="map-data.js?v=239ae9556677"></script>
+<script src="map-data.js?v=bb03848b0a9c"></script>
 <script src="tiles/manifest.js?v=239ae9556677"></script>
 <script src="luts.js?v=239ae9556677"></script>
 <script src="replay.js?v=17d79d58fadd"></script>
 <script src="replay-rain.js?v=239ae9556677"></script>
-<script src="recent-scans.js?v=c69091aa0fb0"></script>
-<script src="weather.js?v=0a85e55b1d6c"></script>
+<script src="recent-scans.js?v=ab29f90db82c"></script>
+<script src="weather.js?v=a5e092cc31f3"></script>
 <script src="transit.js?v=239ae9556677"></script>
 <script src="routes.js?v=239ae9556677"></script>
 <script src="currents.js?v=210f1dd52e79"></script>
 <script src="swell.js?v=c3652e85fc1e"></script>
-<script src="vendor/traffic-vector.js?v=851a2ecb5541"></script>
-<script src="traffic.js?v=7ea2f4e78256"></script>
-<script src="render.js?v=cf74c23df5ab"></script>
-<script src="app.js?v=efd3e6e5aa60"></script>
+<script src="traffic.js?v=33180b4c148a"></script>
+<script src="render.js?v=112ff8db909b"></script>
+<script src="app.js?v=304b8e47398c"></script>
 </body>
 </html>

@@ -503,14 +503,23 @@
     return weatherFrame(sample(bands[0]), sample(bands[1]), sample(bands[2]), radar, time, tsObs, when, live, cloudTop);
   }
 
-  async function fetchLive() {
-    const [scan, radar, tsObs] = await Promise.all([
-      window.SFRECENT.latest(), fetchRadar().catch(e => ({error:e.message})), surfaceTemp(),
+  async function fetchLive(onSatellite) {
+    // A radar or station timeout should never hold back an available fog scan.
+    let radar, tsObs;
+    const auxiliaries = Promise.all([
+      fetchRadar().catch(e => ({error:e.message})).then(r => { radar = r; }),
+      surfaceTemp().then(t => { tsObs = t; }),
     ]);
-    const w = nativeFrame(scan.bands, radar, new Date(scan.ref.sat), tsObs, new Date(), true, scan.cloudTop);
-    w.sector = scan.ref.sector;
-    w.goes = scan.ref.goes;
-    return w;
+    const scan = await window.SFRECENT.latest();
+    function frame() {
+      const w = nativeFrame(scan.bands, radar || {}, new Date(scan.ref.sat), tsObs, new Date(), true, scan.cloudTop);
+      w.sector = scan.ref.sector;
+      w.goes = scan.ref.goes;
+      return w;
+    }
+    if (onSatellite && (!radar || tsObs === undefined)) onSatellite(frame());
+    await auxiliaries;
+    return frame();
   }
 
   function weatherFrame(visible, temperature7, temperature13, radar, tSat, tsObs, time, live, cloudTop) {

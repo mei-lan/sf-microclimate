@@ -13,7 +13,7 @@ const deferred = () => {
 const stamp = minute => new Date(Date.UTC(2026, 10, 29, 20, minute)).toISOString();
 const ref = minute => ({slot:stamp(minute), sat:stamp(minute), ms:Date.parse(stamp(minute)), goes:[]});
 
-function fixture(initMap = async () => {}, archive = [ref(0),ref(1)], auto = false, search = '') {
+function fixture(initMap = async () => {}, archive = [ref(0),ref(1)], auto = false, search = '', fetchLive) {
   const recent = deferred(), reads = new Map(), controls = new Map(), events = {};
   const archiveRequests = [];
   let announceNewest, catalog = recent;
@@ -29,8 +29,9 @@ function fixture(initMap = async () => {}, archive = [ref(0),ref(1)], auto = fal
   const window = {
     SFVisitor:() => ({}), addEventListener:(type, fn) => { events[type] = fn; },
     SFRENDER:{init:initMap, attach() {}, setRoutes() {}, home() {}, setWeather() {}, conditionAt:() => 'clear'},
+    SFTraffic:{start(){this.active = true;},stop(){this.active = false;}},
     SFWX:{
-      fetchLive:async () => live, sun:() => ({elev:0}), scanMotion:() => ({}),
+      WG:54, fetchLive:fetchLive || (async () => live), sun:() => ({elev:0}), scanMotion:() => ({}),
       archiveFrame(entry) {
         const read = deferred();
         if (auto || !entry.direct) read.resolve();
@@ -70,7 +71,26 @@ function fixture(initMap = async () => {}, archive = [ref(0),ref(1)], auto = fal
   };
 }
 
-test('the loader waits for the complete catalog and final decode before enabling navigation', async () => {
+test('map and traffic work before any weather arrives, including during a feed outage', async () => {
+  const scan = deferred();
+  const f = fixture(undefined, [], false, '', () => scan.promise);
+  await settle();
+  assert.equal(f.control('startup').hidden, true);
+  assert.equal(f.window.SFSTATE.fog.length, 54 * 54);
+  assert.match(f.control('now').textContent, /Loading fog/);
+  assert.ok(f.control('scrub').disabled);
+  assert.equal(f.window.SFTraffic.active, undefined);
+  f.control('trafficToggle').onclick();
+  assert.ok(f.window.SFTraffic.active);
+  scan.reject(Error('offline'));
+  await settle();
+  assert.match(f.control('now').textContent, /unavailable/);
+  assert.equal(f.control('startup').hidden, true);
+  f.control('trafficToggle').onclick();
+  assert.equal(f.window.SFTraffic.active, false);
+});
+
+test('the first decoded scans are usable while the rest of the hour loads', async () => {
   const f = fixture();
   await settle();
   f.announce();
@@ -79,16 +99,20 @@ test('the loader waits for the complete catalog and final decode before enabling
   f.finish(8);
   await settle();
   assert.ok(f.window.SFSTATE.live);
-  assert.equal(f.control('startup').hidden, false);
-  assert.ok(f.control('scrub').disabled);
+  assert.equal(f.control('startup').hidden, true);
+  assert.equal(f.control('scrub').disabled, false);
+  assert.equal(Number(f.control('scrub').max),4);
   f.key('ArrowLeft');
+  await settle();
+  assert.equal(f.window.SFSTATE.tSat.toISOString(),stamp(9));
+  f.key('ArrowRight');
   assert.ok(f.window.SFSTATE.live);
   f.populate();
   await settle();
   f.finish(6);
   await settle();
-  assert.equal(f.control('startup').hidden, false);
-  assert.match(f.control('startupStatus').textContent, /5\/6/);
+  assert.equal(f.control('startup').hidden, true);
+  assert.match(f.control('historyStatus').textContent, /5 ready/);
   f.finish(7);
   await settle();
   assert.equal(f.control('startup').hidden, true);
@@ -125,7 +149,7 @@ test('a later refresh keeps the ready window usable until the new scan is decode
   assert.equal(f.window.SFSTATE.tSat.toISOString(),stamp(10));
 });
 
-test('a failed decode keeps the loader up until a retry succeeds', async () => {
+test('a failed decode leaves the live map and other scans available during retries', async () => {
   const f = fixture();
   await settle();
   f.populate();
@@ -137,12 +161,14 @@ test('a failed decode keeps the loader up until a retry succeeds', async () => {
   f.finish(6);
   f.finish(7);
   await settle();
-  assert.equal(f.control('startup').hidden,false);
-  f.timers.find(t=>t.delay===5000).fn();
+  assert.equal(f.control('startup').hidden,true);
+  assert.equal(Number(f.control('scrub').max),5);
+  f.timers.find(t=>t.delay===30000).fn();
   await settle();
   f.finish(9);
   await settle();
   assert.equal(f.control('startup').hidden,true);
+  assert.equal(Number(f.control('scrub').max),6);
 });
 
 test('the traffic link opens the live map while a missing history scan retries', async () => {
@@ -150,6 +176,7 @@ test('the traffic link opens the live map while a missing history scan retries',
   await settle();
   assert.ok(f.window.SFSTATE.live);
   assert.equal(f.control('startup').hidden, true);
+  assert.ok(f.window.SFTraffic.active);
   f.recent.resolve([{...ref(9), direct:true}]);
   await settle();
   f.reads.get(stamp(9)).reject(Error('connection lost'));
@@ -158,12 +185,17 @@ test('the traffic link opens the live map while a missing history scan retries',
   assert.equal(f.control('startup').hidden, true);
   assert.ok(f.control('scrub').disabled);
   assert.match(f.control('historyStatus').textContent, /Retrying/);
-  f.timers.find(t=>t.delay===5000).fn();
+  f.timers.find(t=>t.delay===30000).fn();
   await settle();
   f.finish(9);
   await settle();
   assert.equal(f.control('scrub').disabled, false);
   assert.ok(f.window.SFSTATE.live);
+  f.key('ArrowLeft');
+  await settle();
+  assert.equal(f.window.SFTraffic.active, false);
+  f.key('ArrowRight');
+  assert.ok(f.window.SFTraffic.active);
 });
 
 test('a failed overview leaves the retry message on the loader', async () => {

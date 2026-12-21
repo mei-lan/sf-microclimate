@@ -6,7 +6,7 @@ window.SFRECENT = (() => {
   let worker, nextId=0;
   function work(input) {
     if (!worker) {
-      worker=new Worker('scan-worker.js?v=9f883d2f44a5');
+      worker=new Worker('scan-worker.js?v=17f6e96ee539');
       worker.onmessage=({data})=>{
         const req=requests.get(data.id);
         if (!req) return;
@@ -148,8 +148,8 @@ window.SFRECENT = (() => {
     return pair.every(Boolean) ? pair : null;
   }
 
-  async function readCloudTop(ref) {
-    const pair=await cloudProducts(ref);
+  async function readCloudTop(ref, products) {
+    const pair=products || await cloudProducts(ref);
     if (!pair) return null;
     const keys=pair.map(file=>file.key);
     const {bands}=await work({cloudTop:true,keys,sizes:pair.map(file=>file.size)});
@@ -176,9 +176,9 @@ window.SFRECENT = (() => {
       try {
         if (!await verified(ref)) continue;
         fallback ||= ref;
-        const cloudTop = await readCloudTop(ref);
-        if (!cloudTop) continue;
-        const bands = await readBands(ref);
+        const products = await cloudProducts(ref);
+        if (!products) continue;
+        const [cloudTop, bands] = await Promise.all([readCloudTop(ref,products),readBands(ref)]);
         lastScan = {ref,bands,cloudTop};
         return lastScan;
       } catch (e) { failure = e; }
