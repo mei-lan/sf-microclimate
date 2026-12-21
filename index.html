@@ -106,6 +106,10 @@
   #zoom button { width: 44px; height: 44px; padding: 0; font-size: 20px; }
   #locate { display: grid; place-items: center; }
   #locate:disabled { opacity: .65; cursor: wait; }
+  #roadNames { position: absolute; inset: 0; pointer-events: none; user-select: none; }
+  #roadNames span { position: absolute; white-space: nowrap; transform: translate(-50%,-100%); font: bold 10px/14px ui-monospace, monospace;
+    color: #26394a; text-shadow: 1px 1px #fff9e4, -1px 1px #fff9e4, 1px -1px #fff9e4, -1px -1px #fff9e4, 0 0 4px #fff; }
+  #roadNames .shield { padding: 0 4px; font-size: 10px; color: #fff9df; background: #344d68; text-shadow: none; outline: 1px solid #fff9df; }
   #neighborhoodLabels { position: absolute; inset: 0; pointer-events: none; user-select: none; }
   #neighborhoodLabels span { position: absolute; transform: translate(-50%, -50%); pointer-events: none; font-size: 10px; line-height: 14px;
                  letter-spacing: .08em; text-transform: uppercase; padding: 0 4px; border-radius: 2px; color: var(--ink);
@@ -157,6 +161,14 @@
   #trafficStatus { display: block; margin-top: 2px; font-size: 11px; }
   #trafficInfo { position: absolute; bottom: 84px; left: 50%; transform: translateX(-50%);
     padding: 7px 10px; pointer-events: none; width: max-content; max-width: calc(100% - 48px); }
+  #closureInfo { position: fixed; bottom: max(78px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%);
+    box-sizing: border-box; width: min(398px, calc(100vw - 26px)); z-index: 5; max-height: 42dvh; overflow: auto;
+    overscroll-behavior: contain; overflow-wrap: anywhere; }
+  #closureInfo h2 { margin: 0; font-size: 14px; padding: 10px 46px 10px 12px; background: #743b81; color: #fff6de; }
+  #closureClose { float: right; width: 44px; height: 40px; cursor: pointer; background: transparent; border: 0; color: white; font-size: 23px; }
+  #closureDetails { white-space: pre-line; padding: 10px 12px; line-height: 1.5; }
+  #closureInfo small { display: block; padding: 0 12px 10px; }
+  #trafficPanel small { font-size: 11px; display: block; }
 </style>
 </head>
 <body>
@@ -169,11 +181,17 @@
 </div>
 <script async src="loading.js"></script>
 <div id="stage"><canvas id="map"></canvas>
+  <div id="roadNames" aria-hidden="true"></div>
   <div id="neighborhoodLabels" hidden></div>
   <img id="locationDot" src="location-pin.png" width="34" height="38" alt="Your location" hidden>
   <output id="trafficInfo" class="card" hidden></output>
   <p id="locationStatus" class="card" role="status"></p>
 </div>
+<aside id="closureInfo" class="control-panel" aria-labelledby="closureStreet" hidden>
+  <button id="closureClose" type="button" aria-label="Close permit details">×</button>
+  <div aria-live="polite"><h2 id="closureStreet"></h2><div id="closureDetails"></div></div>
+  <small>SFMTA permit · Actual hours may vary</small>
+</aside>
 <header class="card control-panel">
   <details id="mapPanel" open>
   <summary class="heading" aria-label="San Francisco map controls"><h1>San Francisco</h1></summary>
@@ -181,6 +199,8 @@
   <div id="trafficPanel" hidden>
     <div><span class="slow">Under 25</span><span class="medium">25–49</span><span class="fast">50+ mph</span></div>
     <span class="closed">Street closed</span><span class="partial">Lane closed</span>
+    <small id="flowNote">Color = sensor speeds · Gray = estimated flow</small>
+    <small>Tap a freeway for mph or purple for closures.</small>
     <small id="trafficStatus" role="status"></small>
   </div>
   <section id="timeline" aria-label="Weather history for the last hour">
@@ -217,7 +237,7 @@
 })();
 </script>
 <p id="credits" class="card">Map drawn from © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors and
-  <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Mapzen terrain tiles</a>. Fog and sun from NOAA GOES-18 scan files; rain from NOAA MRMS radar. Freeway colors show five-minute average speeds near <a href="https://pems.dot.ca.gov/">Caltrans PeMS</a> sensors, using the public District 4 feed via <a href="https://cors.dev/">cors.dev</a>. Some lanes may be estimated. Uncolored roads have no current reading. Tap a colored freeway for details. Street and lane closures show <a href="https://data.sf.gov/Transportation/Temporary-Street-Closures/8x25-yybr">SFMTA permits</a> in effect now. Actual closures may differ. Transit positions and Muni route lines from 511 SF Bay via Catenary Maps.
+  <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Mapzen terrain tiles</a>. Fog and sun from NOAA GOES-18 scan files; rain from NOAA MRMS radar. Freeway colors show five-minute average speeds near <a href="https://pems.dot.ca.gov/">Caltrans PeMS</a> sensors, using the public District 4 feed via <a href="https://cors.dev/">cors.dev</a>. Some lanes may be estimated. Cars illustrate flow at an accelerated pace. On gray roads their speed is estimated from road type and speed limits. Car counts are illustrative. Tap a colored freeway for speeds or a purple street for permit details. Street and lane closures show <a href="https://data.sf.gov/Transportation/Temporary-Street-Closures/8x25-yybr">SFMTA permits</a> in effect now. Actual closures may differ. Transit positions and Muni route lines from 511 SF Bay via Catenary Maps.
   Stop locations and routes from agency GTFS feeds via <a href="https://mobilitydatabase.org/">Mobility Database</a> and 511 via Catenary.
   Recent satellite files are read with <a href="https://github.com/usnistgov/h5wasm">NIST h5wasm</a>. Water glints follow <a href="https://tidesandcurrents.noaa.gov/noaacurrents/predictions.html?id=SFB1203_18">NOAA tidal-current predictions</a> interpolated between stations for the displayed time. Motion is exaggerated. Ocean Beach breakers follow the period and direction of swell measured by the <a href="https://cdip.ucsd.edu/m/products/sea_swell/?stn=142p1">Scripps San Francisco Bar buoy</a>. Crest spacing and nearshore bending are approximate. The fog layer requires a liquid cloud top at or below 1,500 m above sea level and a matching infrared or daylight signal. The map draws low clouds at an assumed height over the terrain.</p>
 <div id="zoom" class="control-panel" role="group" aria-label="Map navigation">
@@ -242,8 +262,8 @@
 <script src="routes.js?v=239ae9556677"></script>
 <script src="currents.js?v=210f1dd52e79"></script>
 <script src="swell.js?v=c3652e85fc1e"></script>
-<script src="traffic.js?v=358a5c0157ed"></script>
-<script src="render.js?v=05928d171155"></script>
+<script src="traffic.js?v=8e1fefe60a36"></script>
+<script src="render.js?v=454ac0c6096d"></script>
 <script src="app.js?v=3e99d1119095"></script>
 </body>
 </html>

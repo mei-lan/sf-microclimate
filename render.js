@@ -866,7 +866,7 @@
      and trees do not, or the streets behind them would show nothing at all. */
   const hideTol = () => Math.round(2.5 * S);
   /* One path onto the picture. dash > 0 draws it dotted: `dash` steps on, `dash` steps off. */
-  function strokeLine(out, l, c, thick, dash, offset = 0) {
+  function strokeLine(out, l, c, thick, dash, offset = 0, alpha = .82, hit = null) {
     const OXs = OX1 * S, TOPs = TOP1 * S, tol = hideTol(), rows = bh + ext;
     let px = 0, py = 0, n = 0;
     for (let i = 0; i < l.length; i += 2) {
@@ -881,9 +881,13 @@
               const yy = qy - s0 - w + offset;
               if (yy < 0 || yy >= bh) continue;
               const k = yy * bw + qx;
-              if (hbuf[k] > s0 + ((mbuf[k] & 16) ? 0 : tol)) continue;
+              if (!hit && hbuf[k] > s0 + ((mbuf[k] & 16) ? 0 : tol)) continue;
+              if (hit) {
+                const scale=artPx/dpr;
+                hit.push(((ax0+qx+.5)-cam.x*S)*scale+vw/(2*dpr), ((ay0+yy+.5)-cam.y*S)*scale+vh/(2*dpr));
+              }
               const o = k * 4;
-              out[o] += (c[0] - out[o]) * 0.82; out[o + 1] += (c[1] - out[o + 1]) * 0.82; out[o + 2] += (c[2] - out[o + 2]) * 0.82;
+              out[o] += (c[0] - out[o]) * alpha; out[o + 1] += (c[1] - out[o + 1]) * alpha; out[o + 2] += (c[2] - out[o + 2]) * alpha;
             }
           }
           n++;
@@ -930,15 +934,56 @@
       }
     }
   }
-  function drawTraffic(out) {
-    if (!wx.live || !window.SFTraffic) return;
-    for (const {severity,uv,route} of SFTraffic.lines) {
-      const style = SFTraffic.styles[severity];
-      const width = route ? (S === 4 ? 4 : 3) : (S === 4 ? 3 : 2);
-      // Leave the centre of a selected Muni route visible at street zoom.
-      const offset = S === 4 && (routeState.only || routeState.on) ? width : 0;
-      strokeLine(out, uv, style.color, width, style.dash, offset);
+  const asphalt=[53,64,78], inkCar=[36,43,57];
+  const paints=[[255,248,211],[255,190,82],[239,249,255],[255,242,195],[170,226,240]];
+  function drawTraffic(out,tSec) {
+    if (!wx.live || !window.SFTraffic?.active) return;
+    const lines=SFTraffic.lines, zoom=cam.z/dpr, tol=hideTol();
+    function road({uv,kind}) {
+      const main=kind==='motorway'||kind==='trunk';
+      const width = S===4 ? (main?3:2) : S===2 && main ? 2 : 1;
+      strokeLine(out,uv,asphalt,width,0,width>>1,main ? .68 : .48);
     }
+    function paint(line) {
+      const {severity,uv,route}=line;
+      const style = SFTraffic.styles[severity];
+      const width = route ? (S===4 ? 3 : S===2 ? 2 : 1) : (S===4 ? 3 : 2);
+      const offset = S===4 && (routeState.only || routeState.on) ? width : width>>1;
+      const pixels = line.pixels ||= [];
+      pixels.length=0;
+      line.radius=.5*artPx/dpr;
+      strokeLine(out,uv,style.color,width,style.dash,offset,.93,pixels);
+    }
+    function sensors() {
+      for (const line of lines) if (line.route) paint(line);
+    }
+    function dot(x,y,c) {
+      if (x<0 || x>=bw || y<0 || y>=bh) return;
+      const i=(y*bw+x)*4;
+      out[i]=c[0]; out[i+1]=c[1]; out[i+2]=c[2];
+    }
+    function car(u,v,du,dv,tone,two,major) {
+      const dx=(du-dv)*4, dy=(du+dv)*2;
+      const len=Math.hypot(dx,dy);
+      const side=two && S===4 ? .75 : 0;
+      const x=Math.round((OX1+(u-v)*4)*S-side*dy/len)-ax0;
+      const y=Math.round((TOP1+(u+v)*2)*S+side*dx/len)-ay0;
+      if (x<0 || x>=bw || y<0 || y>=bh+ext) return;
+      const ground=gbuf[y*bw+x], lift=ground<0 ? 0 : ground & 255;
+      const sy=y-lift, k=sy*bw+x;
+      if (sy<0 || sy>=bh || hbuf[k]>lift+((mbuf[k]&16)?0:tol)) return;
+      const sx=Math.round(dx/len), step=Math.round(dy/len);
+      const c=paints[tone];
+      if (S>=2 || major) dot(x-sx,sy-step,inkCar);
+      if (S===4) {
+        dot(x,sy+1,inkCar);
+        dot(x+sx,sy+step+1,inkCar);
+        dot(x+sx,sy+step,paints[0]);
+      }
+      dot(x,sy,c);
+    }
+    SFTraffic.flow(tSec,zoom,road,sensors,car);
+    return () => { for (const line of lines) if (!line.route) paint(line); };
   }
   function drawRoutes(out, list) {
     if (!routeState.on && !routeState.only) return;
@@ -956,6 +1001,7 @@
     if (!T || !wx.live) return;     // replays and demos are not now: no live vehicles on them
     const list = T.vehicles(now), dim = lerp(1, 0.78, g.night);
     const OXs = OX1 * S, TOPs = TOP1 * S, tol = hideTol(), ink = [38, 40, 58];
+    const compact = window.SFTraffic?.active && !routeState.on && !routeState.only;
     drawRoutes(out, list);
     for (const vh of list) {
       if (routeState.only && vh.route !== routeState.only) continue;
@@ -982,10 +1028,10 @@
         if (x < 0 || y < 0 || x >= bw || y >= bh || behind(x, y)) return;
         const o = (y * bw + x) * 4; out[o] = c[0] * dim; out[o + 1] = c[1] * dim; out[o + 2] = c[2] * dim;
       };
-      if (S === 1) {
+      if (S === 1 || (compact && S === 2)) {
         put(bx, sy, pal[2]);
         if (vh.kind === 'lrv') put(bx + 1, sy, pal[2]);
-      } else if (S === 2) {
+      } else if (S === 2 || compact) {
         const w = vh.kind === 'lrv' ? 4 : 3;
         for (let dx = 0; dx < w; dx++) { put(bx - 1 + dx, sy - 2, pal[0]); put(bx - 1 + dx, sy - 1, pal[1]); put(bx - 1 + dx, sy, ink); }
       } else {
@@ -1020,8 +1066,9 @@
       drawWaterMotion(out, tSec, wx.tSat || wx.time || when);
       drawFog(out, g);
       drawRain(out, g, tSec);
-      drawTraffic(out);
+      const drawClosures=drawTraffic(out,tSec);
       drawVehicles(out, g, Date.now());
+      drawClosures?.();
       ctx.putImageData(img, 0, 0);
       drawClouds(g,tSec);
     }
