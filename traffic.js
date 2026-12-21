@@ -23,8 +23,6 @@ window.SFTraffic = (() => {
   let active = false, request, timer, tooltip, paths, startTime = 0;
   let readings = [], permits = [], lines = [], permitError = false;
 
-  // The traffic layer uses a compact, directed OSM network. Positions stay
-  // in metres along the road, independent of zoom, frame rate and map tilt.
   let network, previousTime, anchors=[], lastView='';
   const names=$('roadNames');
   function streetNames(rows) {
@@ -69,47 +67,84 @@ window.SFTraffic = (() => {
     }
   }
   const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+  // Keep vehicle distances in projected map pixels. A mile per hour then
+  // covers the same visible distance on a northbound road and a diagonal.
+  const surface=$('trafficCars');
+  let pen, frozenView;
+  const gaps={motorway:14,trunk:16,primary:16,secondary:19,ramp:17};
   function buildFlow(rows) {
     return rows.map(([kind,name,two,coords,changes],seed)=>{
-      const uv = new Float32Array(coords.length), legs=[], cars=[];
+      const vertices=[], legs=[], cars=[];
       let length=0, change=0;
-      for (let i=0; i<coords.length; i+=2) {
-        const lon=-122.44+coords[i]/1e5, lat=37.77+coords[i+1]/1e5;
-        uv.set(window.SFRENDER.llToUV(lat,lon),i);
-        if (!i) continue;
-        while (changes[change+1]?.[0] <= i/2-1) change++;
-        const [,limit,sensor] = changes[change];
-        const meters=Math.hypot(.881*(coords[i]-coords[i-2]),1.11*(coords[i+1]-coords[i-1]));
-        const estimate=limit*(kind==='motorway' ? .92 : kind==='ramp' ? .8 : .67);
-        legs.push({start:length,end:length+meters,estimate,sensor,mph:estimate});
-        length+=meters;
+      const append=(u,v)=>{
+        const [x,y]=window.SFRENDER.roadXY(u,v);
+        const a=vertices.at(-1);
+        if (a) {
+          const dx=x-a.x, dy=y-a.y, distance=Math.hypot(dx,dy);
+          if (distance<.0001) return;
+          const [,limit,sensor]=changes[change];
+          const estimate=limit*(kind==='motorway' ? .92 : kind==='ramp' ? .8 : .67);
+          legs.push({start:length,end:length+distance,estimate,sensor,mph:estimate,
+            dx:dx/distance,dy:dy/distance});
+          length+=distance;
+        }
+        vertices.push({x,y,u,v});
+      };
+      for (let i=0;i<coords.length;i+=2) {
+        const [u,v]=window.SFRENDER.llToUV(37.77+coords[i+1]/1e5,-122.44+coords[i]/1e5);
+        if (!i) { append(u,v); continue; }
+        while (changes[change+1]?.[0]<=i/2-1) change++;
+        const prev=vertices.at(-1);
+        const distance=Math.hypot(.881*(coords[i]-coords[i-2]),1.11*(coords[i+1]-coords[i-1]));
+        // Sample long straight roads too, so a hill in the middle isn't skipped.
+        const pieces=Math.ceil(distance/48);
+        for (let j=1;j<=pieces;j++)
+          append(prev.u+(u-prev.u)*j/pieces,prev.v+(v-prev.v)*j/pieces);
       }
-      const spacing = {motorway:130,trunk:160,primary:190,secondary:235,ramp:165}[kind];
-      const count = Math.max(1,Math.round(length/spacing));
-      for (let direction=1; direction >= (two ? -1 : 1); direction-=2) {
+      const uv=new Float32Array(vertices.length*2);
+      let left=Infinity,right=-Infinity,top=Infinity,bottom=-Infinity;
+      for (const [i,p] of vertices.entries()) {
+        uv[2*i]=p.u; uv[2*i+1]=p.v;
+        left=Math.min(left,p.x); right=Math.max(right,p.x);
+        top=Math.min(top,p.y); bottom=Math.max(bottom,p.y);
+        const a=legs[i-1]||legs[i], b=legs[i]||a;
+        if (!a) continue;
+        const norm=Math.hypot(a.dx+b.dx,a.dy+b.dy)||1;
+        p.tx=(a.dx+b.dx)/norm; p.ty=(a.dy+b.dy)/norm;
+      }
+      if (!legs.length) return null;
+      // Use one stable tint along a carriageway, including through bends.
+      const first=vertices[0], last=vertices.at(-1);
+      const warm=Math.abs(last.x-first.x)>Math.abs(last.y-first.y) ? last.x>first.x : last.y>first.y;
+      // Nested samples keep every other car in place when zooming out.
+      const count=2**Math.max(0,Math.round(Math.log2(length/(gaps[kind]/26))));
+      for (let direction=1;direction>=(two?-1:1);direction-=2) {
         const phase=((seed+1)*.61803+(direction===1?0:.45))%1;
-        for (let i=0;i<count;i++) {
-          const distance=(i+phase)*length/count;
-          cars.push({distance,direction,index:legs.findIndex(l=>l.end>distance),tone:(i+seed)%5});
+        let index=0;
+        for (let n=0;n<count;n++) {
+          const distance=((n/count+phase)%1)*length;
+          if (distance<legs[index].start) index=0;
+          while (legs[index].end<=distance && index+1<legs.length) index++;
+          cars.push({distance,direction,index});
         }
       }
-      return {kind,name,two,uv,cars,length,legs};
-    });
+      return {kind,name,two,uv,cars,count,length,legs,vertices,left,right,top,bottom,warm,
+        major:kind==='motorway'||kind==='trunk'};
+    }).filter(Boolean);
   }
   function applySpeeds(roads,observations) {
-    const byId = new Map(observations.map(r=>[+r.id,r.mph]));
+    const byId=new Map(observations.map(r=>[+r.id,r.mph]));
     for (const road of roads) for (const leg of road.legs)
       leg.mph=byId.get(leg.sensor) ?? leg.estimate;
   }
-  function advance(road,car,seconds) {
+  function advance(road,car,time) {
     const {legs}=road, dir=car.direction;
-    // Carry leftover time into the next sensor zone at its own speed.
-    while (seconds>0) {
-      const leg=legs[car.index], speed=leg.mph*.44704;
-      if (!speed) break;
+    while (time>0) {
+      const leg=legs[car.index];
+      if (!leg.mph) break;
       const remaining=dir>0 ? leg.end-car.distance : car.distance-leg.start;
-      if (seconds*speed<remaining) { car.distance+=dir*speed*seconds; break; }
-      seconds-=remaining/speed;
+      if (time*leg.mph<remaining) { car.distance+=dir*leg.mph*time; break; }
+      time-=remaining/leg.mph;
       car.index=(car.index+dir+legs.length)%legs.length;
       car.distance=dir>0 ? legs[car.index].start : legs[car.index].end;
     }
@@ -129,38 +164,90 @@ window.SFTraffic = (() => {
     return false;
   }
   let blocked=[], nextExpiry=Infinity;
-  function flow(t,zoom,drawRoad,drawSensors,drawCar) {
-    if (!active || !network) return drawSensors();
-    const seconds = reduced?.matches || previousTime==null ? 0 : Math.min(.25,Math.max(0,t-previousTime))*6;
-    previousTime=t;
+  function visible(road,zoom) {
+    return (zoom>=1.1 || road.kind!=='secondary') &&
+      (road.major || road.length*zoom>=2);
+  }
+  function drawRoads(zoom,draw) {
+    if (!active || !network) return;
     labelRoads(zoom);
+    for (const road of network) if (visible(road,zoom)) draw(road);
+  }
+  function flow(t,zoom,cx,cy,width,height,drawCar) {
+    if (!active || !network) return;
+    // Screen travel scales gently with zoom. Keep the ratios between
+    // reported speeds and discard elapsed time while the tab was hidden.
+    const dt=reduced?.matches || previousTime==null ? 0 : Math.min(.08,Math.max(0,t-previousTime));
+    previousTime=t;
+    const time=dt*Math.min(1.12,.245*Math.sqrt(zoom))/zoom;
+    const rx=(width/2+16)/zoom, ry=(height/2+16)/zoom;
     for (const road of network) {
-      const {kind,length}=road;
-      const major=kind==='motorway'||kind==='trunk';
-      if (zoom<1.1 && kind==='secondary') continue;
-      if (zoom<1.6 && length<100 && !major) continue;
-      drawRoad(road);
-    }
-    drawSensors();
-    for (const road of network) {
-      const {uv,cars,legs,kind,length}=road;
-      const major=kind==='motorway'||kind==='trunk';
-      if ((zoom<1.1 && kind==='secondary') || (zoom<2 && length<155 && !major)) continue;
-      const stride=zoom<1.6 ? (major?2:3) : zoom<3 ? 2 : 1;
-      for (let n=0;n<cars.length;n++) {
+      if (!visible(road,zoom) || road.right<cx-rx || road.left>cx+rx || road.bottom<cy-ry || road.top>cy+ry) continue;
+      const {cars,count,legs,vertices,kind,major}=road;
+      // Advance the hidden samples too. Otherwise zooming in reveals old
+      // positions interleaved with the current traffic.
+      if (time) for (const car of cars) advance(road,car,time);
+      const span=road.length*zoom;
+      // Tiny connectors would blink several times per second at city scale.
+      // Their road stays visible until there's room to follow a car.
+      if (span<7) continue;
+      const gap=gaps[kind]*Math.max(.75,Math.min(1.65,Math.pow(zoom/4,.2)));
+      const stride=Math.min(count,2**Math.max(0,Math.round(Math.log2(gap*count/span))));
+      const both=road.two && zoom>=4;
+      const limit=both ? cars.length : count;
+      for (let n=0;n<limit;n+=stride) {
         const car=cars[n];
-        advance(road,car,seconds);
-        if (n%stride) continue;
-        const leg=legs[car.index], i=car.index*2;
+        const i=car.index, leg=legs[i], a=vertices[i], b=vertices[i+1];
         const f=(car.distance-leg.start)/(leg.end-leg.start);
-        const du=uv[i+2]-uv[i], dv=uv[i+3]-uv[i+1];
-        const u=uv[i]+f*du, v=uv[i+1]+f*dv;
-        if (closed(u,v)) continue;
-        drawCar(u,v,du*car.direction,dv*car.direction,car.tone,road.two,major);
+        const x=(a.x+(b.x-a.x)*f-cx)*zoom+width/2;
+        const y=(a.y+(b.y-a.y)*f-cy)*zoom+height/2;
+        if (x< -12 || x>width+12 || y< -12 || y>height+12) continue;
+        if (closed(a.u+(b.u-a.u)*f,a.v+(b.v-a.v)*f)) continue;
+        // Ease around bends and fade at the ends of disconnected roads.
+        const dx=(a.tx+(b.tx-a.tx)*f)*car.direction;
+        const dy=(a.ty+(b.ty-a.ty)*f)*car.direction;
+        const edge=Math.min(car.distance,road.length-car.distance)*zoom;
+        const alpha=Math.min(1,edge/Math.min(5,span*.28),span/8);
+        const offset=both ? Math.min(3,1.25+zoom*.09) : major ? Math.min(1.65,.88+zoom*.11) : 0;
+        drawCar(x-dy*offset,y+dx*offset,dx,dy,leg.mph,major,alpha,road.warm===(car.direction===1));
       }
     }
   }
-
+  function animate(t) {
+    if (!active || !network) return;
+    expire();
+    const {cam}=window.SFRENDER;
+    const dpr=window.devicePixelRatio||1, zoom=cam.z/dpr, scale=Math.min(2,dpr);
+    const w=innerWidth,h=innerHeight;
+    const view=reduced?.matches ? [cam.x,cam.y,zoom,w,h,dpr].join('/') : null;
+    if (view && view===frozenView) return;
+    frozenView=view;
+    if (!pen) pen=surface.getContext('2d');
+    if (surface.width!==Math.round(w*scale) || surface.height!==Math.round(h*scale)) {
+      surface.width=Math.round(w*scale); surface.height=Math.round(h*scale);
+    }
+    surface.hidden=false;
+    pen.setTransform(scale,0,0,scale,0,0);
+    pen.clearRect(0,0,w,h);
+    pen.lineCap='round';
+    const size=Math.min(1.55,Math.max(.64,.54+.19*Math.sqrt(zoom)));
+    function stroke(x,y,dx,dy,from,to,weight,color) {
+      pen.beginPath();
+      pen.moveTo(x+dx*from,y+dy*from);
+      pen.lineTo(x+dx*to,y+dy*to);
+      pen.lineWidth=weight;
+      pen.strokeStyle=color;
+      pen.stroke();
+    }
+    flow(t,zoom,cam.x,cam.y,w,h,(x,y,dx,dy,mph,major,alpha,warm)=>{
+      const body=size*(major?2.05:1.85);
+      const tail=size*(1.45+Math.min(mph,70)*.052);
+      pen.globalAlpha=alpha*(major ? .96 : .89);
+      stroke(x,y,dx,dy,-tail,.5*size,body+1.1,'rgba(23,38,46,.64)');
+      stroke(x,y,dx,dy,-tail,0,body,warm?'#f3b660':'#8acbda');
+      stroke(x,y,dx,dy,-size,.5*size,body,warm?'#fff1bd':'#ecfcff');
+    });
+  }
   const pacific = new Intl.DateTimeFormat('en-US', {timeZone:'America/Los_Angeles',
     year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', second:'2-digit', hourCycle:'h23'});
   function parseDistrict(text,roads,now) {
@@ -243,6 +330,7 @@ window.SFTraffic = (() => {
   }
 
   function display() {
+    frozenView=null;
     const now = Date.now();
     if (now-startTime > maxAge) { readings = []; info.hidden = true; }
     if (network) applySpeeds(network,readings);
@@ -371,6 +459,8 @@ window.SFTraffic = (() => {
   }
   function stop() {
     active = false;
+    frozenView=null;
+    surface.hidden=true;
     previousTime = undefined;
     names.replaceChildren();
     lastView='';
@@ -387,8 +477,11 @@ window.SFTraffic = (() => {
     previousTime=undefined;
     if (!document.hidden && active) { display(); refresh(); }
   });
-  return {start,stop,get active(){return active;},buildFlow,applySpeeds,advance,flow,styles,closures,parseDistrict,speeds,inspect,get lines(){
-    if ((readings.length && Date.now()-startTime > maxAge) || Date.now()>=nextExpiry) display();
-    return lines;
-  }};
+  function expire() {
+    const now=Date.now();
+    if ((readings.length && now-startTime>maxAge) || now>=nextExpiry) display();
+  }
+  return {start,stop,get active(){return active;},buildFlow,applySpeeds,advance,flow,drawRoads,
+    animate,styles,closures,parseDistrict,speeds,inspect,get lines(){expire(); return lines;}};
+
 })();

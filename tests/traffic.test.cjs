@@ -14,7 +14,7 @@ const row = {
 function fixture(fetch, motion={matches:false}) {
   const controls = {};
   const window = {matchMedia:()=>motion,SFRENDER:{
-    llToUV:(lat,lon)=>[lat,lon], llToScreen:(lat,lon)=>[lon,lat]
+    llToUV:(lat,lon)=>[lat,lon], roadXY:(lat,lon)=>[(lon+122.44)*1800,(lat-37.77)*2100], llToScreen:(lat,lon)=>[lon,lat]
   }};
   vm.runInNewContext(code, {window, fetch, AbortController, AbortSignal, URLSearchParams,
     Date:class extends Date { static now(){return now;} },
@@ -147,14 +147,14 @@ test('overlapping lane permits show work hours, unknown reasons and permit ends'
 
 test('cars follow their own sensor speeds, stop at zero and cross boundaries continuously',()=>{
   const {traffic}=fixture();
-  const [road]=traffic.buildFlow([['motorway','I-80',0,[0,0,100,0,200,0],[[0,55,1],[1,55,2]]]]);
+  const [road]=traffic.buildFlow([['motorway','I-80',0,[0,0,50,0,100,0],[[0,55,1],[1,55,2]]]]);
   const car={index:0,direction:1,distance:0};
   traffic.applySpeeds([road],[{id:'1',mph:10},{id:'2',mph:50}]);
-  traffic.advance(road,car,1);
+  traffic.advance(road,car,.01);
   const slow=car.distance;
   car.distance=road.legs[0].end;
   const boundary=car.distance;
-  traffic.advance(road,car,1);
+  traffic.advance(road,car,.01);
   assert.ok(Math.abs(car.distance-boundary-5*slow)<1e-6);
   const stopped=car.distance;
   traffic.applySpeeds([road],[{id:'2',mph:0}]);
@@ -163,7 +163,7 @@ test('cars follow their own sensor speeds, stop at zero and cross boundaries con
   traffic.applySpeeds([road],[]);
   assert.equal(road.legs[1].mph,road.legs[1].estimate);
   car.direction=-1;
-  traffic.advance(road,car,1.5);
+  traffic.advance(road,car,.015);
   assert.ok(car.distance<boundary && car.index===0);
 });
 
@@ -179,7 +179,7 @@ test('major road extract includes ramps and every measured station, omitting loc
       if (leg.sensor) sensors.add(String(leg.sensor));
     }
     for (const car of road.cars) {
-      traffic.advance(road,car,1.5);
+      traffic.advance(road,car,.015);
       assert.ok(car.distance>=0 && car.distance<=road.length);
     }
   }
@@ -196,7 +196,7 @@ test('reduced motion freezes cars and full closures mask them',async()=>{
     await settle();
     return t=>{
       const cars=[];
-      traffic.flow(t,6,()=>{},()=>{},(u,v)=>cars.push([u,v]));
+      traffic.flow(t,6,0,0,390,844,(x,y)=>cars.push([x,y]));
       return cars;
     };
   };
@@ -208,4 +208,56 @@ test('reduced motion freezes cars and full closures mask them',async()=>{
   assert.notDeepEqual(sample(1.2),first);
   const closed=await setup([row]);
   assert.deepEqual(closed(1),[]);
+});
+
+test('equal speeds look equal on different bearings and 60 mph moves four times as far as 15 mph',async()=>{
+  const rows=[
+    ['motorway','fast',0,[0,0,1000,0],[[0,65,2]]],
+    ['motorway','slow',0,[0,50,1000,50],[[0,65,1]]],
+    ['motorway','vertical',0,[0,0,0,1000],[[0,65,1]]],
+  ];
+  const data=district.replace(',23,88',',15,88').replace(',64,110',',60,110');
+  const {traffic}=fixture(async url=>url.includes('arteries') ? response(rows) :
+    url.includes('freeways') ? response(roads) : url.includes('data.sf.gov') ? response([]) :
+      {ok:true,text:async()=>data});
+  traffic.start();
+  await settle();
+  function snapshot(time) {
+    const cars=[];
+    traffic.flow(time,8,0,0,800,800,(x,y,dx,dy,mph)=>cars.push({x,y,mph}));
+    return cars;
+  }
+  const a=snapshot(1), b=snapshot(1+1/60);
+  assert.ok(a.length>20 && a.length===b.length);
+  for (const [i,p] of a.entries()) {
+    const distance=Math.hypot(p.x-b[i].x,p.y-b[i].y);
+    assert.ok(distance>0 && distance<1);
+    assert.ok(Math.abs(distance-p.mph*.245*Math.sqrt(8)/60)<1e-5);
+  }
+  assert.deepEqual([...new Set(a.map(p=>p.mph))],[60,15]);
+});
+
+test('changing zoom reveals moving cars and a hidden tab does not jump ahead',async()=>{
+  const rows=[['motorway','road',0,[0,0,1500,0],[[0,60,0]]]];
+  const setup=async()=>{
+    const {traffic}=fixture(async url=>url.includes('arteries')?response(rows):{ok:false});
+    traffic.start();
+    await settle();
+    return (t,z)=>{
+      const cars=[];
+      traffic.flow(t,z,0,0,1500,600,(x,y)=>cars.push(x));
+      return cars;
+    };
+  };
+  const first=await setup(), second=await setup();
+  const far=first(0,2);
+  first(.04,2);
+  const initial=second(0,12);
+  second(.04,2);
+  const near=first(.04,12);
+  assert.ok(near.length>far.length);
+  assert.equal(near.length,initial.length);
+  const expected=.04*.245*Math.sqrt(2)/2*12*60*.92;
+  assert.ok(near.every((x,i)=>Math.abs(x-initial[i]-expected)<1e-5 || x<initial[i]));
+  assert.deepEqual(first(600,12),second(.12,12));
 });

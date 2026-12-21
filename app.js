@@ -226,6 +226,10 @@
   // ---- frame loop ---------------------------------------------------------------------------
   let last = 0, lastInput = 0, lastSkyKey = '';
   let trafficOn = openWithTraffic, trafficActive = false;
+  let overview, trafficView;
+  function sameView(view) {
+    return view && view.x===R.cam.x && view.y===R.cam.y && view.z===R.cam.z;
+  }
   function syncTraffic() {
     const live = !!current?.live && !historyOpen && !mode;
     const button = $('trafficToggle');
@@ -236,8 +240,23 @@
     $('trafficPanel').hidden = !visible;
     if (trafficActive === visible) return;
     trafficActive = visible;
-    if (visible) window.SFTraffic.start();
-    else window.SFTraffic.stop();
+    if (visible) {
+      // Only reframe an untouched overview. Preserve a chosen location,
+      // including deep links and pans made while traffic is enabled.
+      if (sameView(overview)) {
+        const narrow=stage.clientWidth<650;
+        const [u,v]=R.llToUV(37.761,narrow ? -122.412 : -122.435);
+        const scale=narrow ? 4.6 : Math.max(3.5,stage.clientWidth/300);
+        const lift=narrow && $('mapPanel').open ? 22 : 6;
+        R.setView(SFMAP.OX+(u-v)*4,SFMAP.TOP+(u+v)*2-lift,scale*(window.devicePixelRatio||1));
+        trafficView={...R.cam};
+      }
+      window.SFTraffic.start();
+    } else {
+      window.SFTraffic.stop();
+      if (!trafficOn && sameView(trafficView)) R.home();
+      if (!trafficOn) trafficView=null;
+    }
   }
   $('trafficToggle').onclick = () => {
     trafficOn = !trafficOn;
@@ -247,9 +266,13 @@
   function loop(ms) {
     requestAnimationFrame(loop);
     const busy = ms - lastInput < 400;
-    if ($('startup').hidden === false || document.hidden || (!busy && ms - last < 95)) return;
+    if ($('startup').hidden === false || document.hidden) return;
+    const time = still ? Number(still) : ms / 1000;
+    // Keep the weather raster at its idle cadence while cars use display frames.
+    if (trafficActive) window.SFTraffic.animate(time);
+    if (!busy && ms - last < 95) return;
     last = ms;
-    const info = R.frame(still ? Number(still) : ms / 1000, clock(), mode);
+    const info = R.frame(time, clock(), mode);
     if (!info) return;
     positionNeighborhoods();
     if (userPosition) {
@@ -713,6 +736,7 @@
     R.attach(canvas);
     R.setRoutes(window.SFROUTES);
     R.home();
+    if (R.cam) overview={...R.cam};
     if (params.get('ll')) {                     // ?ll=37.79,-122.40&z=24 opens on a spot
       const [la, lo] = params.get('ll').split(',').map(Number);
       flyTo(la, lo, Number(params.get('z')) || 24);
@@ -721,6 +745,7 @@
       const fitted = R.cam.z === R.fitZoom();
       R.resize();
       R.setView(R.cam.x, R.cam.y, fitted ? R.fitZoom() : R.cam.z);
+      if (overview) overview.z=R.fitZoom();
     }
     window.addEventListener('resize', resizeMap);
     if (window.ResizeObserver) new ResizeObserver(resizeMap).observe(stage);
