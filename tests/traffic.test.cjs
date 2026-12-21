@@ -11,18 +11,22 @@ const row = {
   shape:{type:'LineString', coordinates:[[-122.5,37.75],[-122.4,37.76]]}
 };
 
-function fixture(fetch, motion={matches:false}) {
+function fixture(fetch, motion={matches:false}, preferences=new Map()) {
   const controls = {};
   let clock=now;
   const window = {matchMedia:()=>motion,SFRENDER:{
-    llToUV:(lat,lon)=>[lat,lon], roadXY:(lat,lon)=>[(lon+122.44)*1800,(lat-37.77)*2100], llToScreen:(lat,lon)=>[lon,lat]
+    coveredRoad:()=>false, llToUV:(lat,lon)=>[lat,lon], roadXY:(lat,lon)=>[(lon+122.44)*1800,(lat-37.77)*2100], llToScreen:(lat,lon)=>[lon,lat]
   }};
-  vm.runInNewContext(code, {window, fetch, AbortController, AbortSignal, URLSearchParams,
+  const localStorage={getItem:key=>preferences.get(key),setItem:(key,value)=>preferences.set(key,value)};
+  vm.runInNewContext(code, {window, localStorage, innerWidth:390,innerHeight:844,fetch, AbortController, AbortSignal, URLSearchParams,
     Date:class extends Date { static now(){return clock;} },
     setInterval(){}, clearInterval(){}, setTimeout(){}, clearTimeout(){}, document:{
-      addEventListener(){}, getElementById:id=>controls[id] ||= {replaceChildren(){},removeAttribute(name){delete this[name];}}
+      addEventListener(){}, createElement:()=>({style:{}}),
+      getElementById:id=>controls[id] ||= {children:[],replaceChildren(){this.children=[];},
+        appendChild(el){this.children.push(el);},setAttribute(key,value){this[key]=value;},
+        removeAttribute(name){delete this[name];}}
     }});
-  return {traffic:window.SFTraffic, controls, tick:ms=>{clock+=ms;}};
+  return {traffic:window.SFTraffic, renderer:window.SFRENDER, controls, tick:ms=>{clock+=ms;}};
 }
 
 test('only currently permitted closures draw, with full closures above lane closures', () => {
@@ -311,4 +315,62 @@ test('only permit sections along the measured road and direction are shown and t
   tick(21*60000);
   assert.equal(traffic.lines.length,0);
   assert.ok(controls.closureLegend.hidden && controls.closureInfo.hidden);
+});
+
+test('street names default off, load independently, coexist with neighborhoods and persist',async()=>{
+  const preferences=new Map(), urls=[];
+  const load=async url=>{
+    urls.push(url);
+    return response([['primary','Market Street',0,[0,0,450,0],[[0,25,0]]]]);
+  };
+  const {traffic,renderer,controls}=fixture(load,undefined,preferences);
+  renderer.cam={x:0,y:0,z:6};
+  renderer.llToScreen=()=>[200,420];
+  assert.ok(controls.roadNames.hidden);
+  assert.equal(controls.streetNames['aria-pressed'],'false');
+  assert.equal(urls.length,0);
+  controls.streetNames.onclick();
+  await settle();
+  traffic.labelRoads('',[{x:80,y:300,halfWidth:34}]);
+  assert.deepEqual(urls,['arteries.json']);
+  assert.equal(controls.roadNames.children[0].textContent,'Market St');
+  assert.equal(traffic.active,false);
+  traffic.stop();
+  assert.equal(controls.roadNames.hidden,false);
+  assert.equal(fixture(load,undefined,preferences).controls.roadNames.hidden,false);
+  controls.streetNames.onclick();
+  assert.ok(controls.roadNames.hidden);
+});
+
+test('night lights follow the road bearing, switch on reversal, and disappear under cover',async()=>{
+  const rows=[['primary','Street',1,[0,0,500,0],[[0,25,0]]]];
+  const {traffic,renderer,controls}=fixture(async url=>url.includes('arteries')?response(rows):{ok:false});
+  renderer.cam={x:0,y:0,z:7};
+  // Ground runs toward the viewer, even though the hill makes y decrease.
+  renderer.roadXY=(lat,lon)=>[(lon+122.44)*1800,-(lon+122.44)*700];
+  renderer.maskTraffic=()=>{};
+  const paints=[];
+  const ctx={beginPath(){},moveTo(){},lineTo(){},stroke(){paints.push(this.strokeStyle);},setTransform(){},clearRect(){}};
+  controls.trafficCars.getContext=()=>ctx;
+  traffic.start();
+  await settle();
+  const directions=[];
+  traffic.flow(0,7,0,0,390,844,(x,y,dx,dy,mph,major,alpha,band,approaching)=>{
+    assert.equal(approaching,dx>0);
+    directions.push(approaching);
+  });
+  assert.equal(new Set(directions).size,2);
+  renderer.nightTraffic=true;
+  traffic.animate(1,true);
+  assert.ok(paints.includes('#fffceb') && paints.includes('#ff4239'));
+  assert.match(controls.flowNote.textContent,/White lights/);
+  paints.length=0;
+  renderer.coveredRoad=()=>true;
+  traffic.animate(2,true);
+  assert.equal(paints.length,0);
+  renderer.coveredRoad=()=>false;
+  renderer.nightTraffic=false;
+  traffic.animate(3,true);
+  assert.ok(paints.includes('#fff9e6') && !paints.includes('#ff4239'));
+  assert.match(controls.flowNote.textContent,/speed/);
 });

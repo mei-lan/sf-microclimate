@@ -23,7 +23,7 @@
   const neighborhoodLayer = $('neighborhoodLabels');
   const neighborhoodToggle = $('neighborhoods');
   const placeLabels = [];
-  let lastLabelView = '';
+  let lastLabelView = '', neighborhoodBoxes = [];
 
   function setNeighborhoods(visible) {
     if (visible && !placeLabels.length) {
@@ -38,6 +38,7 @@
       }
     }
     neighborhoodLayer.hidden = !visible;
+    neighborhoodBoxes = [];
     neighborhoodToggle.setAttribute('aria-pressed', String(visible));
     lastLabelView = '';
   }
@@ -54,6 +55,7 @@
     if (view === lastLabelView) return;
     lastLabelView = view;
     const near = R.cam.z / dpr >= 5, occupied = [];
+    neighborhoodBoxes = occupied;
     for (const { el, lat, lon, near: detail } of placeLabels) {
       el.hidden = true;
       if (detail !== near) continue;
@@ -269,12 +271,16 @@
     if ($('startup').hidden === false || document.hidden) return;
     const time = still ? Number(still) : ms / 1000;
     // Keep the weather raster at its idle cadence while cars use display frames.
-    if (trafficActive) window.SFTraffic.animate(time);
-    if (!busy && ms - last < 95) return;
+    if (!busy && ms - last < 95) {
+      if (trafficActive) window.SFTraffic.animate(time);
+      return;
+    }
     last = ms;
     const info = R.frame(time, clock(), mode);
     if (!info) return;
+    if (trafficActive) window.SFTraffic.animate(time,true);
     positionNeighborhoods();
+    window.SFTraffic?.labelRoads(mode,neighborhoodBoxes);
     if (userPosition) {
       const [x, y] = R.llToScreen(...userPosition, 0, mode);
       locationDot.style.transform = `translate(${x}px, ${y}px)`;

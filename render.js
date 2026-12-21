@@ -771,6 +771,71 @@
     ctx.restore();
   }
 
+  // Project the high sheet onto the same art pixels as drawClouds. Fog
+  // already supplies a terrain-tested silhouette in fmask. Keep a separate
+  // ground test too: the isometric projection offsets clouds from their roads.
+  const coverCanvas=document.createElement('canvas');
+  const coverCtx=coverCanvas.getContext('2d');
+  let coverImage, coverReady=false, nightTraffic=false;
+  function highCloud(x,y) {
+    if (!hasCloudLayer) return false;
+    const a=(ax0+x+.5-OX1*S)/(4*S), b=(ay0+y+.5-TOP1*S)/(2*S);
+    const u=Math.floor((b+a)/2), v=Math.floor((b-a)/2);
+    return u>=0 && v>=0 && u<NC && v<NC && cloudCover[v*NC+u]>0;
+  }
+  function coveredGround(x,y) {
+    if (x<0 || x>=bw || y<0 || y>=bh+ext) return false;
+    const k=y*bw+x;
+    if (anyFog && topH[k]>=0) return true;
+    return hasCloudLayer && (gbuf[k]&255)<ALT*S && highCloud(x,y);
+  }
+  function coveredRoad(u,v) {
+    if (u<0 || v<0 || u>=NC || v>=NC) return true;
+    if (!coverReady) return false;
+    const x=Math.round((OX1+4*(u-v))*S)-ax0, y=Math.round((TOP1+2*(u+v))*S)-ay0;
+    // A light can extend into the viewport from just beyond the buffer.
+    if (x<0 || x>=bw || y<0 || y>=bh+ext || gbuf[y*bw+x]<0) {
+      const h=terrainAt(u,v);
+      return (hasCloudLayer && h<ALT && cloudCover[Math.floor(v)*NC+Math.floor(u)]>0) ||
+        (anyFog && h<deck1() && sampleFog(wx,u,v)>=.3);
+    }
+    return coveredGround(x,y);
+  }
+  function prepareCover() {
+    coverReady=anyFog || hasCloudLayer;
+    if (!coverReady) return;
+    if (!anyFog) fmask.fill(0);
+    if (hasCloudLayer) {
+      for (let y=0;y<bh;y++) for (let x=0;x<bw;x++) {
+        const k=y*bw+x;
+        if (hbuf[k]<ALT*S && highCloud(x,y+ALT*S)) fmask[k]=1;
+      }
+    }
+    if (!window.SFTraffic?.active) return;
+    if (!coverImage || coverCanvas.width!==bw || coverCanvas.height!==bh) {
+      coverCanvas.width=bw; coverCanvas.height=bh;
+      coverImage=coverCtx.createImageData(bw,bh);
+    }
+    const pixels=coverImage.data;
+    for (let i=0;i<fmask.length;i++) pixels[4*i+3]=255*fmask[i];
+    coverCtx.putImageData(coverImage,0,0);
+  }
+  function maskTraffic(pen) {
+    // Clip the entire light trail at a bank's edge, including subpixel
+    // movement between weather frames. Match the pixelated canvas transform.
+    if (coverReady && coverImage) {
+      const scale=artPx/dpr;
+      pen.save();
+      pen.globalAlpha=1;
+      pen.globalCompositeOperation='destination-out';
+      pen.imageSmoothingEnabled=false;
+      pen.drawImage(coverCanvas,(ax0-cam.x*S)*scale+vw/(2*dpr),
+        (ay0-cam.y*S)*scale+vh/(2*dpr),bw*scale,bh*scale);
+      pen.restore();
+    }
+    clearTransitIcons(pen);
+  }
+
   function drawClouds(g,t) {
     if (!hasCloudLayer) return;
     const drift = wx.motion?.cloud;
@@ -884,12 +949,14 @@
         // walk the segment on the ground lattice, lifting each step onto the terrain
         let dx = Math.abs(x - px), dy = Math.abs(y - py), sx = px < x ? 1 : -1, sy = py < y ? 1 : -1, err = dx - dy, qx = px, qy = py;
         for (let guard = 0; guard < 6000; guard++) {
-          if (qx >= 0 && qy >= 0 && qx < bw && qy < rows && !(dash && (n % (2 * dash)) >= dash)) {
+          if (qx >= 0 && qy >= 0 && qx < bw && qy < rows && !(dash && (n % (2 * dash)) >= dash)
+              && !(coverReady && coveredGround(qx,qy)) && gbuf[qy*bw+qx]>=0) {
             const g0 = gbuf[qy * bw + qx], s0 = g0 < 0 ? 0 : g0 & 255;
             for (let w = 0; w < thick; w++) {
               const yy = qy - s0 - w + offset;
               if (yy < 0 || yy >= bh) continue;
               const k = yy * bw + qx;
+              if (coverReady && fmask[k]) continue;
               const behind=hbuf[k] > s0 + ((mbuf[k] & 16) ? 0 : tol);
               if (behind && !traffic && !hit) continue;
               const opacity=behind && traffic ? alpha*.68 : alpha;
@@ -1001,17 +1068,17 @@
       if (routeState.only && vh.route !== routeState.only) continue;
       const [u, v] = llToUV(vh.lat, vh.lon);
       if (u < 0 || v < 0 || u >= NC || v >= NC) continue;
-      if (sampleFog(wx, u, v) > 0.5) continue;          // under the fog blanket
+      if (coveredRoad(u,v)) continue;
       const X = Math.round(OXs + (u - v) * 4 * S), gl = Math.round((u + v) * 2 * S);
       const bx = X - ax0, by = gl + TOPs - ay0;
       if (bx < -8 || by < 0 || bx >= bw + 8 || by >= bh + ext) continue;
       const gk = by * bw + clamp(bx, 0, bw - 1), s = gbuf[gk] < 0 ? 0 : gbuf[gk] & 255;
       const sy = by - s, pal = VCOL[vh.kind] || VCOL.other;
-      if (sy < 0 || sy >= bh) continue;
+      if (sy < 0 || sy >= bh || (coverReady && fmask[sy*bw+bx])) continue;
       const behind = (x, y) => {
         if (x < 0 || y < 0 || x >= bw || y >= bh) return false;
         const k = y * bw + x;
-        return hbuf[k] > s + (sy - y) + ((mbuf[k] & 16) ? 0 : tol);           // something tall stands in front of it
+        return (coverReady && fmask[k]) || hbuf[k] > s + (sy - y) + ((mbuf[k] & 16) ? 0 : tol);           // something tall stands in front of it
       };
       // mostly behind a building: leave it out rather than draw a sliver
       let hid = 0;
@@ -1059,6 +1126,9 @@
       drawGround(out, g, tSec, swell);
       drawWaterMotion(out, tSec, wx.tSat || wx.time || when);
       drawFog(out, g);
+      nightTraffic=g.darkPalette;
+      coverReady=false;
+      if (wx.live) prepareCover();
       drawRain(out, g, tSec);
       const drawClosures=drawTraffic(out);
       drawVehicles(out, g, Date.now());
@@ -1128,6 +1198,6 @@
     return elev > -1 ? 'sun' : 'clear';
   }
 
-  window.SFRENDER = { get ready(){return !!ctx && !!L1;}, init, attach, resize, setWeather, frame, pick, landingAt, localConditions, conditionAt, llToUV, llToScreen, roadXY, clearTransitIcons, cam, setView,
+  window.SFRENDER = { get ready(){return !!ctx && !!L1;}, init, attach, resize, setWeather, frame, pick, landingAt, localConditions, conditionAt, llToUV, llToScreen, roadXY, coveredRoad, maskTraffic, get nightTraffic(){return nightTraffic;}, cam, setView,
                       zoomAt, home, fitZoom, toMap, levelFor, setRoutes, routes: routeState, setTileBase: b => { tileBase = b; } };
 })();

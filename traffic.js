@@ -30,7 +30,16 @@ window.SFTraffic = (() => {
   let active = false, request, timer, tooltip, paths, startTime = 0;
   let readings = [], permits = [], lines = [], permitError = false;
 
-  let network, previousTime, anchors=[], lastView='';
+  let network, previousTime, anchors=[], lastView='', roadsRequest;
+  function loadRoads() {
+    // Labels and animation share public geometry. Street names alone never
+    // start speed or permit requests.
+    return roadsRequest ||= read('arteries.json',AbortSignal.timeout(15000)).then(data=>{
+      anchors=streetNames(data);
+      lastView='';
+      return data;
+    }).catch(error=>{ roadsRequest=null; throw error; });
+  }
   const names=$('roadNames');
   function streetNames(rows) {
     const result=[];
@@ -49,21 +58,39 @@ window.SFTraffic = (() => {
     const priority={motorway:0,trunk:1,primary:2,secondary:3};
     return result.sort((a,b)=>priority[a.kind]-priority[b.kind]);
   }
-  function labelRoads(zoom) {
+  const toggleNames=$('streetNames');
+  function setNames(show) {
+    names.hidden=!show;
+    toggleNames.setAttribute('aria-pressed',String(show));
+    lastView='';
+    if (show) loadRoads().catch(()=>{
+      if (names.hidden) return;
+      setNames(false);
+      toggleNames.title='Street names unavailable. Tap to retry.';
+    });
+  }
+  toggleNames.onclick=()=>{
+    toggleNames.title='';
+    setNames(names.hidden);
+    try { localStorage.setItem('sf-street-names',String(!names.hidden)); } catch (_) {}
+  };
+  try { setNames(localStorage.getItem('sf-street-names')==='true'); } catch (_) {}
+  function labelRoads(mode,neighbors) {
+    if (names.hidden) return;
+    const zoom=window.SFRENDER.cam.z/(window.devicePixelRatio||1);
     const r=window.SFRENDER;
-    if (!r.cam) return;
-    const view=[r.cam.x,r.cam.y,zoom,innerWidth,innerHeight,$('neighborhoodLabels').hidden].join('/');
+    const view=[r.cam.x,r.cam.y,zoom,innerWidth,innerHeight,mode,$('neighborhoodLabels').hidden].join('/');
     if (lastView===view) return;
     lastView=view;
     names.replaceChildren();
-    if (zoom<1.3 || !$('neighborhoodLabels').hidden) return;
     const placed=[];
     for (const point of anchors) {
       const {label,shield,kind}=point;
-      if ((!shield && zoom<2.4) || (kind==='secondary' && zoom<5)) continue;
-      const [x,y]=r.llToScreen(point.lat,point.lon,shield?4:2,'');
+      if (kind==='secondary' && zoom<5) continue;
+      const [x,y]=r.llToScreen(point.lat,point.lon,shield?4:2,mode);
       const margin=label.length*3+10;
       if (x<margin || x>innerWidth-margin || y<50 || y>innerHeight-55) continue;
+      if (neighbors.some(p=>Math.abs(p.y-y+7)<20 && Math.abs(p.x-x)<p.halfWidth+margin)) continue;
       if (placed.some(p=>p.label===label || (Math.abs(p.x-x)<margin+p.margin+56 && Math.abs(p.y-y)<74))) continue;
       const el=document.createElement('span');
       el.textContent=label;
@@ -120,6 +147,16 @@ window.SFTraffic = (() => {
         p.tx=(a.dx+b.dx)/norm; p.ty=(a.dy+b.dy)/norm;
       }
       if (!legs.length) return null;
+      // The camera looks toward decreasing u+v. Average the road bearing
+      // across bends, ignoring elevation so climbing a hill cannot flip lights.
+      let approaching=true;
+      for (let i=0;i<legs.length;i++) {
+        const a=vertices[Math.max(i-2,0)], b=vertices[Math.min(i+3,legs.length)];
+        const depth=(b.u-a.u)+(b.v-a.v), across=(b.u-a.u)-(b.v-a.v);
+        if (Math.abs(depth)>.08*Math.abs(across)) approaching=depth>0;
+        else if (!i) approaching=across>=0;
+        legs[i].approaching=approaching;
+      }
       // Nested samples keep every other car in place when zooming out.
       const count=2**Math.max(0,Math.round(Math.log2(length/(gaps[kind]/26))));
       for (let direction=1;direction>=(two?-1:1);direction-=2) {
@@ -178,7 +215,6 @@ window.SFTraffic = (() => {
   }
   function drawRoads(zoom,draw) {
     if (!active || !network) return;
-    labelRoads(zoom);
     for (const road of network) if (visible(road,zoom)) draw(road);
   }
   function flow(t,zoom,cx,cy,width,height,drawCar) {
@@ -210,25 +246,26 @@ window.SFTraffic = (() => {
         const x=(a.x+(b.x-a.x)*f-cx)*zoom+width/2;
         const y=(a.y+(b.y-a.y)*f-cy)*zoom+height/2;
         if (x< -12 || x>width+12 || y< -12 || y>height+12) continue;
-        if (closed(a.u+(b.u-a.u)*f,a.v+(b.v-a.v)*f,leg.sensor)) continue;
+        const u=a.u+(b.u-a.u)*f, v=a.v+(b.v-a.v)*f;
+        if (window.SFRENDER.coveredRoad(u,v) || closed(u,v,leg.sensor)) continue;
         // Ease around bends and fade at the ends of disconnected roads.
         const dx=(a.tx+(b.tx-a.tx)*f)*car.direction;
         const dy=(a.ty+(b.ty-a.ty)*f)*car.direction;
         const edge=Math.min(car.distance,road.length-car.distance)*zoom;
         const alpha=Math.min(1,edge/Math.min(5,span*.28),span/8);
         const offset=both ? Math.min(3,1.25+zoom*.09) : major ? Math.min(1.65,.88+zoom*.11) : 0;
-        drawCar(x-dy*offset,y+dx*offset,dx,dy,leg.mph,major,alpha,leg.band);
+        drawCar(x-dy*offset,y+dx*offset,dx,dy,leg.mph,major,alpha,leg.band,leg.approaching===(car.direction===1));
       }
     }
   }
-  function animate(t) {
+  function animate(t,weatherFrame=false) {
     if (!active || !network) return;
     expire();
     const {cam}=window.SFRENDER;
     const dpr=window.devicePixelRatio||1, zoom=cam.z/dpr, scale=Math.min(2,dpr);
     const w=innerWidth,h=innerHeight;
     const view=reduced?.matches ? [cam.x,cam.y,zoom,w,h,dpr].join('/') : null;
-    if (view && view===frozenView) return;
+    if (!weatherFrame && view && view===frozenView) return;
     frozenView=view;
     if (!pen) pen=surface.getContext('2d');
     if (surface.width!==Math.round(w*scale) || surface.height!==Math.round(h*scale)) {
@@ -247,16 +284,39 @@ window.SFTraffic = (() => {
       pen.strokeStyle=color;
       pen.stroke();
     }
-    flow(t,zoom,cam.x,cam.y,w,h,(x,y,dx,dy,mph,major,alpha,band)=>{
+    const night=window.SFRENDER.nightTraffic;
+    if (weatherFrame) {
+      const text=night ? 'White lights approach · Red lights recede' : 'Car colors show speed · Ivory means estimated';
+      if ($('flowNote').textContent!==text) $('flowNote').textContent=text;
+    }
+    flow(t,zoom,cam.x,cam.y,w,h,(x,y,dx,dy,mph,major,alpha,band,approaching)=>{
       const [color,highlight]=carPaint[band];
       const body=size*(major?2.05:1.85);
       const tail=size*(1.45+Math.min(mph,70)*.052);
       pen.globalAlpha=alpha*(major ? .96 : .89);
+      if (night) {
+        const light=approaching ? '#fffceb' : '#ff4239';
+        const glow=approaching ? 'rgba(255,239,188,.28)' : 'rgba(255,38,26,.36)';
+        const edge=approaching ? .65*size : -.65*size;
+        stroke(x,y,dx,dy,-size,size,body,'#182538');
+        stroke(x,y,dx,dy,-tail,edge,body+.6,glow);
+        if (zoom<7) {
+          stroke(x,y,dx,dy,edge-.82*size,edge+.82*size,body,light);
+        } else {
+          const lamp=size*Math.min(1.6,1+zoom/45);
+          stroke(x,y,dx,dy,edge-.55*lamp,edge+.55*lamp,3.4*lamp,glow);
+          for (const side of [-1,1]) {
+            const lane=side*.86*lamp;
+            stroke(x-dy*lane,y+dx*lane,dx,dy,edge-.32*lamp,edge+.32*lamp,1.14*lamp,light);
+          }
+        }
+        return;
+      }
       stroke(x,y,dx,dy,-tail,.5*size,body+1.1,'rgba(23,38,46,.64)');
       stroke(x,y,dx,dy,-tail,0,body,color);
       stroke(x,y,dx,dy,-size,.5*size,body,highlight);
     });
-    window.SFRENDER.clearTransitIcons(pen);
+    window.SFRENDER.maskTraffic(pen);
   }
   const pacific = new Intl.DateTimeFormat('en-US', {timeZone:'America/Los_Angeles',
     year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', second:'2-digit', hourCycle:'h23'});
@@ -454,9 +514,8 @@ window.SFTraffic = (() => {
     // PeMS publishes an open text file without a cross-origin header. Only
     // request this fixed public URL. No map center or location is sent.
     const feed = 'https://proxy.cors.dev/https://pems.dot.ca.gov/feeds/D4/Data/5min/5minagg_latest.txt';
-    const roadsJob = network || read('arteries.json',signal).then(data=>{
+    const roadsJob = network || loadRoads().then(data=>{
       if (controller.signal.aborted) return;
-      anchors=streetNames(data);
       network=buildFlow(data);
       applySpeeds(network,readings);
       $('flowNote').textContent='Car colors show speed · Ivory means estimated';
@@ -552,8 +611,6 @@ window.SFTraffic = (() => {
     frozenView=null;
     surface.hidden=true;
     previousTime = undefined;
-    names.replaceChildren();
-    lastView='';
     dismiss();
     clearInterval(timer);
     clearTimeout(tooltip);
@@ -572,6 +629,6 @@ window.SFTraffic = (() => {
     if ((readings.length && now-startTime>maxAge) || now>=nextExpiry) display();
   }
   return {start,stop,get active(){return active;},buildFlow,applySpeeds,advance,flow,drawRoads,
-    animate,styles,closures,parseDistrict,speeds,inspect,get lines(){expire(); return lines;}};
+    animate,labelRoads,styles,closures,parseDistrict,speeds,inspect,get lines(){expire(); return lines;}};
 
 })();
