@@ -6,22 +6,23 @@ const vm = require('node:vm');
 const code = fs.readFileSync(require.resolve('../traffic.js'),'utf8');
 const now = Date.parse('2026-12-21T18:00:00Z');
 const row = {
-  status:'Permitted', veh_imp:'all-lanes-closed',
+  street:'VETERANS BLVD', status:'Permitted', veh_imp:'all-lanes-closed',
   start_utc:'2026-12-21T18:00:00.000', end_utc:'2026-12-21T19:00:00.000',
   shape:{type:'LineString', coordinates:[[-122.5,37.75],[-122.4,37.76]]}
 };
 
 function fixture(fetch, motion={matches:false}) {
   const controls = {};
+  let clock=now;
   const window = {matchMedia:()=>motion,SFRENDER:{
     llToUV:(lat,lon)=>[lat,lon], roadXY:(lat,lon)=>[(lon+122.44)*1800,(lat-37.77)*2100], llToScreen:(lat,lon)=>[lon,lat]
   }};
   vm.runInNewContext(code, {window, fetch, AbortController, AbortSignal, URLSearchParams,
-    Date:class extends Date { static now(){return now;} },
+    Date:class extends Date { static now(){return clock;} },
     setInterval(){}, clearInterval(){}, setTimeout(){}, clearTimeout(){}, document:{
       addEventListener(){}, getElementById:id=>controls[id] ||= {replaceChildren(){},removeAttribute(name){delete this[name];}}
     }});
-  return {traffic:window.SFTraffic, controls};
+  return {traffic:window.SFTraffic, controls, tick:ms=>{clock+=ms;}};
 }
 
 test('only currently permitted closures draw, with full closures above lane closures', () => {
@@ -64,7 +65,8 @@ test('traffic is opt-in, uses one map, and ignores late requests after closing',
   traffic.start();
   await settle();
   assert.equal(requests.length,4);
-  assert.equal(traffic.lines.length,1);
+  assert.equal(traffic.lines.length,0);
+  assert.ok(controls.closureLegend.hidden);
   assert.ok(!requests.some(url=>/waze|key=/i.test(url)));
   assert.doesNotMatch(fs.readFileSync(require.resolve('../index.html'),'utf8'),/iframe|trafficDock|trafficKey/i);
   traffic.stop();
@@ -89,11 +91,12 @@ test('road speed remains visible when permits fail, and tap separates directions
   assert.ok(!traffic.inspect(0,0));
 });
 
-test('permits remain visible when speed source fails',async()=>{
+test('permits stay hidden when the speed source fails',async()=>{
   const {traffic,controls}=fixture(async url=>url.includes('data.sf.gov')?response([row]):{ok:false});
   traffic.start();
   await settle();
-  assert.equal(traffic.lines.length,1);
+  assert.equal(traffic.lines.length,0);
+  assert.ok(controls.closureLegend.hidden);
   assert.match(controls.trafficStatus.textContent,/speeds unavailable/);
 });
 
@@ -109,16 +112,25 @@ test('PeMS timestamps use San Francisco time and entirely imputed readings are s
   assert.equal(traffic.parseDistrict(district.replace('12/21','07/04'),roads,summer).start,summer-10*60000);
 });
 
+function coveredFixture(records) {
+  return fixture(async url=>{
+    if (url.includes('freeways.json')) return response({1:['1N',row.shape.coordinates]});
+    if (url.includes('arteries.json')) return response([]);
+    if (url.includes('data.sf.gov')) return response(records);
+    return response(sample);
+  });
+}
+
 test('a purple tap shows a scheduled reopening in Pacific time and stays dismissible',async()=>{
-  const permit={...row,street:'MAIDEN LN',from_st:'GRANT AVE',to_st:'STOCKTON ST',case_name:'Winter Walk 2026',
+  const permit={...row,from_st:'A ST',to_st:'B ST',case_name:'Winter Walk 2026',
     type:'Special Event',end_utc:'2026-12-31T02:00:00.000'};
-  const {traffic,controls}=fixture(async url=>url.includes('data.sf.gov') ? response([permit]) : {ok:false});
+  const {traffic,controls}=coveredFixture([permit]);
   traffic.start();
   await settle();
-  const line=traffic.lines[0];
+  const line=traffic.lines.find(l=>l.permit);
   line.pixels=[124,426]; line.radius=2;
   assert.ok(traffic.inspect(129,430));
-  assert.equal(controls.closureStreet.textContent,'Maiden Ln · Grant Ave to Stockton St');
+  assert.equal(controls.closureStreet.textContent,'Veterans Blvd · A St to B St');
   assert.match(controls.closureDetails.textContent,/Street closed · Winter Walk 2026\nScheduled reopening Dec 30, 2026.*6:00 PM PT/);
   assert.equal(controls.closureInfo.hidden,false);
   controls.closureClose.onclick();
@@ -131,7 +143,7 @@ test('a purple tap shows a scheduled reopening in Pacific time and stays dismiss
 test('overlapping lane permits show work hours, unknown reasons and permit ends',async()=>{
   const permit={...row,cnn:'ABC',type:'Special Traffic Permit',case_name:'A CONTRACTOR',veh_imp:'some-lanes-closed'};
   const detail={...permit,info:'to perform:sewer repair   location: oak st  date/time: dec 21 (mon)10:00 am to 2:00 pm  lane requirements: other'};
-  const {traffic,controls}=fixture(async url=>url.includes('data.sf.gov')?response([detail,detail,{...permit,info:'no detail available'}]):{ok:false});
+  const {traffic,controls}=coveredFixture([detail,detail,{...permit,info:'no detail available'}]);
   traffic.start();
   await settle();
   assert.ok(traffic.inspect(-122.45,37.755));
@@ -188,10 +200,11 @@ test('major road extract includes ramps and every measured station, omitting loc
 
 test('reduced motion freezes cars and full closures mask them',async()=>{
   const motion={matches:true};
-  const shape=[['primary','Street',0,[0,0,250,0],[[0,25,0]]]];
+  const shape=[['motorway','CA 1',0,[0,0,250,0],[[0,25,1]]]];
+  const path=[[-122.44,37.77],[-122.4375,37.77]];
   const setup=async permits=>{
     const {traffic}=fixture(async url=>url.includes('arteries.json') ? response(shape) :
-      url.includes('data.sf.gov') ? response(permits) : {ok:false},motion);
+      url.includes('data.sf.gov') ? response(permits) : url.includes('freeways.json') ? response({1:['1N',path]}) : response(sample),motion);
     traffic.start();
     await settle();
     return t=>{
@@ -206,7 +219,9 @@ test('reduced motion freezes cars and full closures mask them',async()=>{
   assert.deepEqual(sample(1.1),first);
   motion.matches=false;
   assert.notDeepEqual(sample(1.2),first);
-  const closed=await setup([row]);
+  const hidden=await setup([{...row,street:'SIDE ST',shape:{...row.shape,coordinates:path}}]);
+  assert.deepEqual(hidden(1),first);
+  const closed=await setup([{...row,shape:{...row.shape,coordinates:path}}]);
   assert.deepEqual(closed(1),[]);
 });
 
@@ -260,4 +275,40 @@ test('changing zoom reveals moving cars and a hidden tab does not jump ahead',as
   const expected=.04*.245*Math.sqrt(2)/2*12*60*.92;
   assert.ok(near.every((x,i)=>Math.abs(x-initial[i]-expected)<1e-5 || x<initial[i]));
   assert.deepEqual(first(600,12),second(.12,12));
+});
+
+test('car colors use measured mph in either direction, with neutral estimates and a measured zero',()=>{
+  const {traffic}=fixture();
+  const net=traffic.buildFlow([
+    ['motorway','US 101',0,[0,0,50,0],[[0,55,1]]],
+    ['motorway','US 101',0,[50,0,0,0],[[0,55,2]]],
+  ]);
+  for (const [mph,band] of [[0,'slow'],[24.9,'slow'],[25,'medium'],[49.9,'medium'],[50,'fast']]) {
+    traffic.applySpeeds(net,[{id:1,mph},{id:2,mph}]);
+    for (const r of net) assert.equal(r.legs[0].band,band);
+  }
+  traffic.applySpeeds(net,[{id:2,mph:65}]);
+  assert.equal(net[0].legs[0].band,'estimated');
+  assert.equal(net[1].legs[0].band,'fast');
+});
+
+test('only permit sections along the measured road and direction are shown and tappable',async()=>{
+  const permit={...row,street:'CA-1',direction:'northbound',shape:{...row.shape,
+    coordinates:[[-122.47,37.775],[-122.47,37.785]]}};
+  const cases=[permit,{...permit,direction:'SB'},{...permit,street:'SIDE ST'},
+    {...permit,shape:{...row.shape,coordinates:[[-122.471,37.775],[-122.469,37.775]]}},
+    {...permit,shape:{...row.shape,coordinates:[[-122.471,37.775],[-122.471,37.785]]}}];
+  const {traffic,controls,tick}=fixture(async url=>url.includes('data.sf.gov')?response(cases):
+    url.includes('freeways')?response({1:['1N',road]}):url.includes('arteries')?response([]):response(sample));
+  traffic.start();
+  await settle();
+  const matches=traffic.lines.filter(l=>l.permit);
+  assert.equal(matches.length,1);
+  assert.deepEqual(JSON.parse(JSON.stringify(matches[0].points)),[[-122.47,37.775],[-122.47,37.78]]);
+  assert.equal(controls.closureLegend.hidden,false);
+  assert.ok(traffic.inspect(-122.47,37.776));
+  assert.equal(controls.closureInfo.hidden,false);
+  tick(21*60000);
+  assert.equal(traffic.lines.length,0);
+  assert.ok(controls.closureLegend.hidden && controls.closureInfo.hidden);
 });

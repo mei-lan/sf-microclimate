@@ -961,7 +961,8 @@
       const pixels = line.pixels ||= [];
       pixels.length=0;
       line.radius=.5*artPx/dpr;
-      strokeLine(out,uv,style.color,width,style.dash,offset,.93,pixels);
+      // Let the moving cars carry the brighter speed color.
+      strokeLine(out,uv,style.color,width,style.dash,offset,route ? .55 : .93,pixels);
     }
     for (const line of lines) if (line.route) paint(line);
     return () => { for (const line of lines) if (!line.route) paint(line); };
@@ -976,13 +977,25 @@
       for (const a of r.alts) if (a.on === frameNo) strokeLine(out, a.line, r.rgb, thick, S === 4 ? 2 : 1);
     }
   }
+  // The moving car canvas sits above the map. Keep the original transit
+  // sprites visible when a car passes under them.
+  function clearTransitIcons(pen) {
+    const px=artPx/dpr;
+    for (const {x,y,v} of drawn) {
+      const rail=v.kind==='lrv';
+      const w=S===4 ? (rail?LRV4:BUS4)[0].length : S===2 ? (rail?4:3) : (rail?2:1);
+      const h=S===4 ? BUS4.length : S===2 ? 3 : 1;
+      const left=S===4 ? w>>1 : S===2 ? 1 : 0;
+      pen.clearRect((x-cam.x)*cam.z/dpr+vw/(2*dpr)-left*px,
+        (y-cam.y)*cam.z/dpr+vh/(2*dpr)-(h-1)*px,w*px,h*px);
+    }
+  }
   function drawVehicles(out, g, now) {
     drawn = [];
     const T = window.SFTRANSIT;
     if (!T || !wx.live) return;     // replays and demos are not now: no live vehicles on them
     const list = T.vehicles(now), dim = lerp(1, 0.78, g.night);
     const OXs = OX1 * S, TOPs = TOP1 * S, tol = hideTol(), ink = [38, 40, 58];
-    const compact = window.SFTraffic?.active && !routeState.on && !routeState.only;
     drawRoutes(out, list);
     for (const vh of list) {
       if (routeState.only && vh.route !== routeState.only) continue;
@@ -1009,10 +1022,10 @@
         if (x < 0 || y < 0 || x >= bw || y >= bh || behind(x, y)) return;
         const o = (y * bw + x) * 4; out[o] = c[0] * dim; out[o + 1] = c[1] * dim; out[o + 2] = c[2] * dim;
       };
-      if (S === 1 || (compact && S === 2)) {
+      if (S === 1) {
         put(bx, sy, pal[2]);
         if (vh.kind === 'lrv') put(bx + 1, sy, pal[2]);
-      } else if (S === 2 || compact) {
+      } else if (S === 2) {
         const w = vh.kind === 'lrv' ? 4 : 3;
         for (let dx = 0; dx < w; dx++) { put(bx - 1 + dx, sy - 2, pal[0]); put(bx - 1 + dx, sy - 1, pal[1]); put(bx - 1 + dx, sy, ink); }
       } else {
@@ -1115,6 +1128,6 @@
     return elev > -1 ? 'sun' : 'clear';
   }
 
-  window.SFRENDER = { get ready(){return !!ctx && !!L1;}, init, attach, resize, setWeather, frame, pick, landingAt, localConditions, conditionAt, llToUV, llToScreen, roadXY, cam, setView,
+  window.SFRENDER = { get ready(){return !!ctx && !!L1;}, init, attach, resize, setWeather, frame, pick, landingAt, localConditions, conditionAt, llToUV, llToScreen, roadXY, clearTransitIcons, cam, setView,
                       zoomAt, home, fitZoom, toMap, levelFor, setRoutes, routes: routeState, setTileBase: b => { tileBase = b; } };
 })();

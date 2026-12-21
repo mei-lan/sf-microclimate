@@ -7,6 +7,13 @@ window.SFTraffic = (() => {
     'all-lanes-closed': {color:[134,54,146], dash:0},
     'some-lanes-closed': {color:[134,54,146], dash:3},
   };
+  const carPaint = {
+    slow: ['#ff462c','#ff9b79'],
+    medium: ['#ffad16','#ffe07c'],
+    fast: ['#0dce93','#89ffcd'],
+    estimated: ['#ccc8bc','#fff9e6'],
+  };
+  const speedBand = mph => mph < 25 ? 'slow' : mph < 50 ? 'medium' : 'fast';
   const status = $('trafficStatus'), info = $('trafficInfo');
   const card = $('closureInfo');
   let selected = null;
@@ -84,7 +91,7 @@ window.SFTraffic = (() => {
           if (distance<.0001) return;
           const [,limit,sensor]=changes[change];
           const estimate=limit*(kind==='motorway' ? .92 : kind==='ramp' ? .8 : .67);
-          legs.push({start:length,end:length+distance,estimate,sensor,mph:estimate,
+          legs.push({start:length,end:length+distance,estimate,sensor,mph:estimate,band:"estimated",
             dx:dx/distance,dy:dy/distance});
           length+=distance;
         }
@@ -113,9 +120,6 @@ window.SFTraffic = (() => {
         p.tx=(a.dx+b.dx)/norm; p.ty=(a.dy+b.dy)/norm;
       }
       if (!legs.length) return null;
-      // Use one stable tint along a carriageway, including through bends.
-      const first=vertices[0], last=vertices.at(-1);
-      const warm=Math.abs(last.x-first.x)>Math.abs(last.y-first.y) ? last.x>first.x : last.y>first.y;
       // Nested samples keep every other car in place when zooming out.
       const count=2**Math.max(0,Math.round(Math.log2(length/(gaps[kind]/26))));
       for (let direction=1;direction>=(two?-1:1);direction-=2) {
@@ -128,14 +132,17 @@ window.SFTraffic = (() => {
           cars.push({distance,direction,index});
         }
       }
-      return {kind,name,two,uv,cars,count,length,legs,vertices,left,right,top,bottom,warm,
+      return {kind,name,two,uv,cars,count,length,legs,vertices,left,right,top,bottom,
         major:kind==='motorway'||kind==='trunk'};
     }).filter(Boolean);
   }
   function applySpeeds(roads,observations) {
     const byId=new Map(observations.map(r=>[+r.id,r.mph]));
-    for (const road of roads) for (const leg of road.legs)
-      leg.mph=byId.get(leg.sensor) ?? leg.estimate;
+    for (const road of roads) for (const leg of road.legs) {
+      const observed=byId.get(leg.sensor);
+      leg.mph=observed ?? leg.estimate;
+      leg.band=observed==null ? 'estimated' : speedBand(observed);
+    }
   }
   function advance(road,car,time) {
     const {legs}=road, dir=car.direction;
@@ -151,8 +158,9 @@ window.SFTraffic = (() => {
   }
   // One map cell spans about 220 m. Suppress car sprites within a road
   // width of full closures, including divided roads with offset centerlines.
-  function closed(u,v) {
+  function closed(u,v,sensor) {
     for (const line of blocked) {
+      if (line.sensor!==sensor) continue;
       const {uv,minU,minV,maxU,maxV}=line;
       if (u<minU || v<minV || u>maxU || v>maxV) continue;
       for (let i=2;i<uv.length;i+=2) {
@@ -202,14 +210,14 @@ window.SFTraffic = (() => {
         const x=(a.x+(b.x-a.x)*f-cx)*zoom+width/2;
         const y=(a.y+(b.y-a.y)*f-cy)*zoom+height/2;
         if (x< -12 || x>width+12 || y< -12 || y>height+12) continue;
-        if (closed(a.u+(b.u-a.u)*f,a.v+(b.v-a.v)*f)) continue;
+        if (closed(a.u+(b.u-a.u)*f,a.v+(b.v-a.v)*f,leg.sensor)) continue;
         // Ease around bends and fade at the ends of disconnected roads.
         const dx=(a.tx+(b.tx-a.tx)*f)*car.direction;
         const dy=(a.ty+(b.ty-a.ty)*f)*car.direction;
         const edge=Math.min(car.distance,road.length-car.distance)*zoom;
         const alpha=Math.min(1,edge/Math.min(5,span*.28),span/8);
         const offset=both ? Math.min(3,1.25+zoom*.09) : major ? Math.min(1.65,.88+zoom*.11) : 0;
-        drawCar(x-dy*offset,y+dx*offset,dx,dy,leg.mph,major,alpha,road.warm===(car.direction===1));
+        drawCar(x-dy*offset,y+dx*offset,dx,dy,leg.mph,major,alpha,leg.band);
       }
     }
   }
@@ -239,14 +247,16 @@ window.SFTraffic = (() => {
       pen.strokeStyle=color;
       pen.stroke();
     }
-    flow(t,zoom,cam.x,cam.y,w,h,(x,y,dx,dy,mph,major,alpha,warm)=>{
+    flow(t,zoom,cam.x,cam.y,w,h,(x,y,dx,dy,mph,major,alpha,band)=>{
+      const [color,highlight]=carPaint[band];
       const body=size*(major?2.05:1.85);
       const tail=size*(1.45+Math.min(mph,70)*.052);
       pen.globalAlpha=alpha*(major ? .96 : .89);
       stroke(x,y,dx,dy,-tail,.5*size,body+1.1,'rgba(23,38,46,.64)');
-      stroke(x,y,dx,dy,-tail,0,body,warm?'#f3b660':'#8acbda');
-      stroke(x,y,dx,dy,-size,.5*size,body,warm?'#fff1bd':'#ecfcff');
+      stroke(x,y,dx,dy,-tail,0,body,color);
+      stroke(x,y,dx,dy,-size,.5*size,body,highlight);
     });
+    window.SFRENDER.clearTransitIcons(pen);
   }
   const pacific = new Intl.DateTimeFormat('en-US', {timeZone:'America/Los_Angeles',
     year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', second:'2-digit', hourCycle:'h23'});
@@ -278,7 +288,7 @@ window.SFTraffic = (() => {
       if (!Number.isFinite(mph) || mph < 0 || mph > 120 || !Object.hasOwn(roads,id)) continue;
       const [route,points] = roads[id];
       const uv = new Float32Array(points.flatMap(([lon,lat]) => window.SFRENDER.llToUV(lat,lon)));
-      const severity = mph < 25 ? 'slow' : mph < 50 ? 'medium' : 'fast';
+      const severity = speedBand(mph);
       segments.push({id,route,mph,severity,uv,points});
     }
     // At city scale, opposite directions can share a pixel. Show the slower one.
@@ -306,13 +316,87 @@ window.SFTraffic = (() => {
       const title = str => str?.toLowerCase().replace(/\b[a-z]/g,c=>c.toUpperCase());
       const cross = [row.from_st,row.to_st].filter(Boolean).map(title).join(' to ');
       const street = [title(row.street),cross].filter(Boolean).join(' · ') || row.loc_desc || 'Street closure';
-      paths.push({severity,uv,points,street,reason,schedule,end,key:row.cnn || JSON.stringify(points)});
+      paths.push({severity,uv,points,street,reason,schedule,end,road:row.street||'',direction:row.direction||'',key:row.cnn || JSON.stringify(points)});
     }
     return paths.sort((a,b) => styles[b.severity].dash - styles[a.severity].dash);
   }
 
+  // SFMTA names streets, while PeMS uses numbered, directed routes.
+  // Require both the route and an aligned stretch of road. An intersection,
+  // frontage road or nearby exit does not inherit a freeway reading.
+  const routeNames = {
+    '101': /^(?:US 101|JAMES LICK FWY|BAYSHORE FWY|CENTRAL FWY|PRESIDIO PKWY|GOLDEN GATE BRIDGE|REDWOOD HWY)$/,
+    '280': /^(?:I 280|JOHN F FORAN FWY|JUNIPERO SERRA FWY|SOUTHERN EMBARCADERO FWY)$/,
+    '80': /^(?:I 80|DWIGHT D EISENHOWER HWY|(?:SAN FRANCISCO OAKLAND )?BAY BRIDGE)$/,
+    '1': /^(?:CA 1|SR 1|VETERANS BLVD|CABRILLO HWY|GENERAL DOUGLAS MACARTHUR TUNNEL)$/,
+  };
+  function onRoute(permit,route) {
+    const name=permit.road.toUpperCase().replace(/\./g,'').replace(/[-\s]+/g,' ').trim()
+      .replace(/FREEWAY/g,'FWY').replace(/HIGHWAY/g,'HWY').replace(/BOULEVARD/g,'BLVD')
+      .replace(/PARKWAY/g,'PKWY').replace(/^(US|I|CA|SR)(\d)/,'$1 $2');
+    const dir=permit.direction.toUpperCase().match(/^([NSEW])(?:B|ORTH|OUTH|AST|EST)?(?:BOUND)?$/);
+    if (dir && dir[1]!==route.at(-1)) return false;
+    const number=route.slice(0,-1);
+    return routeNames[number]?.test(name) || /^(?:(?:HWY|INTERSTATE|ROUTE) )?(\d+)(?: FWY)?$/.exec(name)?.[1]===number;
+  }
+
+  // Clip each measured segment to the permit's longitudinal extent and
+  // allow an 18 m offset between a street centerline and its carriageway.
+  function overlap(a,b,c,d) {
+    const x=(b[0]-a[0])*88100, y=(b[1]-a[1])*111000;
+    const length=Math.hypot(x,y);
+    if (!length) return;
+    const project=p=>{
+      const u=(p[0]-a[0])*88100, v=(p[1]-a[1])*111000;
+      return [(x*u+y*v)/length,(x*v-y*u)/length];
+    };
+    let [s,h]=project(c), [e,k]=project(d);
+    if (s>e) { [s,e]=[e,s]; [h,k]=[k,h]; }
+    if (e<=0 || s>=length || e===s || Math.abs(k-h)>.45*(e-s)) return;
+    const lo=Math.max(0,s), hi=Math.min(length,e);
+    const offset=t=>h+(t-s)*(k-h)/(e-s);
+    if (Math.max(Math.abs(offset(lo)),Math.abs(offset(hi)))>18) return;
+    return [lo/length,hi/length];
+  }
+
+  function coveredClosures(permits,readings) {
+    const result=[];
+    for (const permit of permits) for (const sensor of readings) {
+      if (!onRoute(permit,sensor.route)) continue;
+      const path=sensor.points, p=permit.points;
+      let run=[];
+      function flush() {
+        if (run.length>1) {
+          const uv=new Float32Array(run.flatMap(([lon,lat])=>window.SFRENDER.llToUV(lat,lon)));
+          result.push({severity:permit.severity,key:permit.key,permit,sensor:+sensor.id,points:run,uv});
+        }
+        run=[];
+      }
+      for (let i=1;i<path.length;i++) {
+        const a=path[i-1], b=path[i], ranges=[];
+        for (let j=1;j<p.length;j++) {
+          const range=overlap(a,b,p[j-1],p[j]);
+          if (range) ranges.push(range);
+        }
+        const at=t=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t];
+        let end=0;
+        for (const [lo,hi] of ranges.sort((r,s)=>r[0]-s[0])) {
+          if (hi<=end) continue;
+          if (lo>end+.001) flush();
+          if (!run.length) run.push(at(lo));
+          run.push(at(hi));
+          end=hi;
+        }
+        if (end<.999) flush();
+      }
+      flush();
+    }
+    return result;
+  }
+
   function showPermit(key) {
-    const matches = permits.filter(p=>p.key===key).sort((a,b)=>b.end-a.end);
+    const matches = [...new Set(lines.filter(line=>line.permit && line.key===key)
+      .map(line=>line.permit))].sort((a,b)=>b.end-a.end);
     if (!matches.length) return dismiss();
     const details = matches.map(p=>{
       const full = p.severity==='all-lanes-closed';
@@ -336,16 +420,20 @@ window.SFTraffic = (() => {
     if (network) applySpeeds(network,readings);
     permits = permits.filter(p=>p.end>now);
     nextExpiry=permits.reduce((t,p)=>Math.min(t,p.end),Infinity);
-    blocked=permits.filter(p=>p.severity==='all-lanes-closed').map(({uv})=>{
+    const covered=coveredClosures(permits,readings);
+    lines=readings.concat(covered);
+    $('closureLegend').hidden=!covered.length;
+    $('trafficHint').textContent=covered.length ? 'Tap a freeway for mph or purple for closures.' : 'Tap a colored freeway for mph.';
+    $('trafficHint').hidden=!readings.length;
+    blocked=covered.filter(p=>p.severity==='all-lanes-closed').map(({uv,sensor})=>{
       const us=uv.filter((_,i)=>!(i%2)), vs=uv.filter((_,i)=>i%2);
-      return {uv,minU:Math.min(...us)-.065,minV:Math.min(...vs)-.065,maxU:Math.max(...us)+.065,maxV:Math.max(...vs)+.065};
+      return {uv,sensor,minU:Math.min(...us)-.065,minV:Math.min(...vs)-.065,maxU:Math.max(...us)+.065,maxV:Math.max(...vs)+.065};
     });
     if (selected!==null) showPermit(selected);
-    lines = readings.concat(permits);
     const stamp = readings.length
       ? 'Caltrans · ' + sfTime.format(startTime+interval) + ' PT'
       : request ? 'Loading freeway speeds…' : 'Freeway speeds unavailable · retrying';
-    status.textContent = stamp + (permitError ? ' · Closures unavailable' : '');
+    status.textContent = stamp + (permitError && readings.length ? ' · Closures unavailable' : '');
   }
 
   async function read(url,signal,plain=false) {
@@ -361,7 +449,7 @@ window.SFTraffic = (() => {
     const now = new Date().toISOString().slice(0,19);
     const query = new URLSearchParams({
       $where: "status='Permitted' AND start_utc <= '" + now + "' AND end_utc > '" + now + "'",
-      $select: 'status,start_utc,end_utc,veh_imp,shape,type,case_name,info,street,from_st,to_st,loc_desc,cnn', $limit:'5000'
+      $select: 'status,start_utc,end_utc,veh_imp,shape,type,direction,case_name,info,street,from_st,to_st,loc_desc,cnn', $limit:'5000'
     });
     // PeMS publishes an open text file without a cross-origin header. Only
     // request this fixed public URL. No map center or location is sent.
@@ -371,7 +459,7 @@ window.SFTraffic = (() => {
       anchors=streetNames(data);
       network=buildFlow(data);
       applySpeeds(network,readings);
-      $('flowNote').textContent='Color = sensor speeds · Gray = estimated flow';
+      $('flowNote').textContent='Car colors show speed · Ivory means estimated';
     }).catch(()=>{ if (!controller.signal.aborted) $('flowNote').textContent='Road animation unavailable · retrying'; });
     const traffic = Promise.all([read(feed,signal,true),
       paths || read('freeways.json',signal)]).then(([text,roads])=>{
@@ -453,6 +541,8 @@ window.SFTraffic = (() => {
   function start() {
     if (active) return;
     active = true;
+    $('closureLegend').hidden=true;
+    $('trafficHint').hidden=true;
     status.textContent = 'Loading freeway speeds…';
     refresh();
     timer = setInterval(refresh,interval);

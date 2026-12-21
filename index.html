@@ -200,9 +200,9 @@
   <div class="observationHeading"><p id="now">&nbsp;</p><span class="views"><button class="view-button" type="button" id="trafficToggle" aria-controls="map trafficPanel" aria-pressed="false">Traffic</button><button class="view-button" type="button" id="neighborhoods" aria-controls="neighborhoodLabels" aria-pressed="false">Neighborhoods</button><button class="view-button" type="button" id="satellite" aria-controls="map" aria-pressed="false" hidden>Satellite</button><button class="view-button" type="button" id="radar" aria-controls="map" aria-pressed="false" hidden>Radar</button></span></div>
   <div id="trafficPanel" hidden>
     <div><span class="slow">Under 25</span><span class="medium">25–49</span><span class="fast">50+ mph</span></div>
-    <span class="closed">Street closed</span><span class="partial">Lane closed</span>
-    <small id="flowNote">Color = sensor speeds · Gray = estimated flow</small>
-    <small>Tap a freeway for mph or purple for closures.</small>
+    <div id="closureLegend" hidden><span class="closed">Street closed</span><span class="partial">Lane closed</span></div>
+    <small id="flowNote">Car colors show speed · Ivory means estimated</small>
+    <small id="trafficHint" hidden></small>
     <small id="trafficStatus" role="status"></small>
   </div>
   <section id="timeline" aria-label="Weather history for the last hour">
@@ -239,7 +239,7 @@
 })();
 </script>
 <p id="credits" class="card">Map drawn from © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors and
-  <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Mapzen terrain tiles</a>. Fog and sun from NOAA GOES-18 scan files; rain from NOAA MRMS radar. Freeway colors show five-minute average speeds near <a href="https://pems.dot.ca.gov/">Caltrans PeMS</a> sensors, using the public District 4 feed via <a href="https://cors.dev/">cors.dev</a>. Some lanes may be estimated. Cars illustrate relative speeds. Animation scales with zoom and compensates for foreshortening. On gray roads their speed is estimated from road type and speed limits. Car counts are illustrative. Tap a colored freeway for speeds or a purple street for permit details. Street and lane closures show <a href="https://data.sf.gov/Transportation/Temporary-Street-Closures/8x25-yybr">SFMTA permits</a> in effect now. Actual closures may differ. Transit positions and Muni route lines from 511 SF Bay via Catenary Maps.
+  <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Mapzen terrain tiles</a>. Fog and sun from NOAA GOES-18 scan files; rain from NOAA MRMS radar. Freeway colors show five-minute average speeds near <a href="https://pems.dot.ca.gov/">Caltrans PeMS</a> sensors, using the public District 4 feed via <a href="https://cors.dev/">cors.dev</a>. Some lanes may be estimated. Cars use the same speed colors in both directions. Animation scales with zoom and compensates for foreshortening. Ivory cars on gray roads use estimates based on road type and speed limits. Car counts are illustrative. Tap a colored freeway for speeds or a purple street for permit details. On roads with current sensor readings, purple lines show street and lane closures from <a href="https://data.sf.gov/Transportation/Temporary-Street-Closures/8x25-yybr">SFMTA permits</a> in effect now. Actual closures may differ. Transit positions and Muni route lines from 511 SF Bay via Catenary Maps.
   Stop locations and routes from agency GTFS feeds via <a href="https://mobilitydatabase.org/">Mobility Database</a> and 511 via Catenary.
   Recent satellite files are read with <a href="https://github.com/usnistgov/h5wasm">NIST h5wasm</a>. Water glints follow <a href="https://tidesandcurrents.noaa.gov/noaacurrents/predictions.html?id=SFB1203_18">NOAA tidal-current predictions</a> interpolated between stations for the displayed time. Motion is exaggerated. Ocean Beach breakers follow the period and direction of swell measured by the <a href="https://cdip.ucsd.edu/m/products/sea_swell/?stn=142p1">Scripps San Francisco Bar buoy</a>. Crest spacing and nearshore bending are approximate. The fog layer requires a liquid cloud top at or below 1,500 m above sea level and a matching infrared or daylight signal. The map draws low clouds at an assumed height over the terrain.</p>
 <div id="zoom" class="control-panel" role="group" aria-label="Map navigation">
@@ -264,8 +264,8 @@
 <script src="routes.js?v=239ae9556677"></script>
 <script src="currents.js?v=210f1dd52e79"></script>
 <script src="swell.js?v=c3652e85fc1e"></script>
-<script src="traffic.js?v=2302b2957bee"></script>
-<script src="render.js?v=7446e2761e3c"></script>
+<script src="traffic.js?v=18657ad01d10"></script>
+<script src="render.js?v=9eb09cbcebac"></script>
 <script src="app.js?v=c30c9749c4dd"></script>
 </body>
 </html>
