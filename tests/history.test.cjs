@@ -28,7 +28,7 @@ function fixture(initMap = async () => {}, archive = [ref(0),ref(1)], auto = fal
   let live = {live:true, tSat:new Date(stamp(10)), time:new Date(stamp(10)), goes:[]};
   const window = {
     SFVisitor:() => ({}), addEventListener:(type, fn) => { events[type] = fn; },
-    SFRENDER:{init:initMap, attach() {}, setRoutes() {}, home() {}, setWeather() {}, conditionAt:() => 'clear'},
+    SFRENDER:{routes:{only:null},init:initMap, attach() {}, setRoutes() {}, home() {}, setWeather() {}, conditionAt:() => 'clear'},
     SFTraffic:{start(){this.active = true;},stop(){this.active = false;}},
     SFWX:{
       WG:54, fetchLive:fetchLive || (async () => live), sun:() => ({elev:0}), scanMotion:() => ({}),
@@ -79,15 +79,24 @@ test('map and traffic work before any weather arrives, including during a feed o
   assert.equal(f.window.SFSTATE.fog.length, 54 * 54);
   assert.match(f.control('now').textContent, /Loading fog/);
   assert.ok(f.control('scrub').disabled);
-  assert.equal(f.window.SFTraffic.active, undefined);
-  f.control('trafficToggle').onclick();
   assert.ok(f.window.SFTraffic.active);
+  assert.equal(f.control('trafficToggle')['aria-pressed'],'true');
+  assert.equal(f.control('trafficPanel').hidden,false);
   scan.reject(Error('offline'));
   await settle();
   assert.match(f.control('now').textContent, /unavailable/);
   assert.equal(f.control('startup').hidden, true);
   f.control('trafficToggle').onclick();
   assert.equal(f.window.SFTraffic.active, false);
+});
+
+test('traffic=0 opts out and the toggle remains usable', async () => {
+  const f = fixture(undefined, [], false, '?traffic=0');
+  await settle();
+  assert.ok(!f.window.SFTraffic.active);
+  assert.equal(f.control('trafficPanel').hidden,true);
+  f.control('trafficToggle').onclick();
+  assert.ok(f.window.SFTraffic.active);
 });
 
 test('the first decoded scans are usable while the rest of the hour loads', async () => {

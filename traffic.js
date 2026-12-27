@@ -489,7 +489,7 @@ window.SFTraffic = (() => {
     lines=readings.concat(covered);
     $('closureLegend').hidden=!covered.length;
     $('trafficHint').textContent=covered.length ? 'Tap a freeway for mph or purple for closures.' : 'Tap a colored freeway for mph.';
-    $('trafficHint').hidden=!readings.length;
+    $('speedLegend').hidden = $('trafficHint').hidden = !readings.length;
     blocked=covered.filter(p=>p.severity==='all-lanes-closed').map(({uv,sensor})=>{
       const us=uv.filter((_,i)=>!(i%2)), vs=uv.filter((_,i)=>i%2);
       return {uv,sensor,minU:Math.min(...us)-.065,minV:Math.min(...vs)-.065,maxU:Math.max(...us)+.065,maxV:Math.max(...vs)+.065};
@@ -497,7 +497,8 @@ window.SFTraffic = (() => {
     if (selected!==null) showPermit(selected);
     const stamp = readings.length
       ? 'Caltrans · ' + sfTime.format(startTime+interval) + ' PT'
-      : request ? 'Loading freeway speeds…' : 'Freeway speeds unavailable · retrying';
+      : request ? 'Loading freeway speeds…'
+      : network ? 'Estimated speeds · retrying Caltrans' : 'Freeway speeds unavailable · retrying';
     status.textContent = stamp + (permitError && readings.length ? ' · Closures unavailable' : '');
   }
 
@@ -608,7 +609,7 @@ window.SFTraffic = (() => {
     if (active) return;
     active = true;
     $('closureLegend').hidden=true;
-    $('trafficHint').hidden=true;
+    $('speedLegend').hidden = $('trafficHint').hidden = true;
     status.textContent = 'Loading freeway speeds…';
     refresh();
     timer = setInterval(refresh,interval);
@@ -635,7 +636,7 @@ window.SFTraffic = (() => {
     const now=Date.now();
     if ((readings.length && now-startTime>maxAge) || now>=nextExpiry) display();
   }
-  return {start,stop,get active(){return active;},buildFlow,applySpeeds,advance,flow,drawRoads,
+  return {start,stop,dismiss() { dismiss(); info.hidden=true; },get active(){return active;},buildFlow,applySpeeds,advance,flow,drawRoads,
     animate,labelRoads,styles,closures,parseDistrict,speeds,inspect,get lines(){expire(); return lines;}};
 
 })();

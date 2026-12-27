@@ -89,3 +89,41 @@ test('live satellite samples stay on the original cell spacing beyond the SF bou
     assert.ok(Math.abs(w.raw.T13[j*wx.WG+i] - (270+(j*5+2)/100))<.0001);
   }
 });
+
+test('South Bay vehicles resolve to their own bus, light rail and shuttle routes',()=>{
+  const routes=window.SFROUTES;
+  for(const key of ['SC:22','SC:Rapid 522','SC:89','SC:Orange Line','MV:A - AM']) {
+    const route=routes[key];
+    assert.ok(route.lines.some(line=>line.some((lat,i)=>i%2===0 && lat>=M.S && lat<37.5 &&
+      line[i+1]>=M.W && line[i+1]<=M.E)),key);
+  }
+  assert.ok(routes['SC:Orange Line'].rail);
+  assert.notEqual(routes['SC:22'].name,routes['22'].name);
+});
+
+test('live VTA and Mountain View vehicles use regional IDs, agency names and rail icons',async()=>{
+  const local = { SFMAP:M };
+  const entries = [['SC:22',3],['SC:Orange Line',0],['MV:A - AM',3]];
+  const feed = {
+    last_updated_time_ms:Date.now(),
+    vehicle_route_cache:Object.fromEntries(entries.map(([id,type])=>[id,{route_type:type}])),
+    vehicle_positions:entries.map(([id])=>({
+      position:{latitude:37.40,longitude:-122.08},trip:{route_id:id},
+    })),
+  };
+  let poll;
+  vm.runInNewContext(fs.readFileSync(require.resolve('../transit.js'),'utf8'),{
+    window:local,document:{addEventListener(){},removeEventListener(){}},
+    AbortController,clearTimeout(){},setTimeout(fn,ms){ if(ms===0) poll=fn; },
+    fetch:async url=>url.includes('/bus/') ? {ok:true,text:async()=>JSON.stringify(feed)} : {status:204},
+  });
+  local.SFTRANSIT.start();
+  poll();
+  await new Promise(resolve=>setImmediate(resolve));
+  local.SFTRANSIT.stop();
+  const vehicles=local.SFTRANSIT.vehicles();
+  assert.deepEqual(Array.from(vehicles,v=>[v.route,v.title,v.kind]),[
+    ['SC:22','VTA 22','bus'],['SC:Orange Line','VTA Orange Line','lrv'],['MV:A - AM','Mountain View A - AM','bus'],
+  ]);
+  assert.equal(local.SFTRANSIT.vehicles(Date.now()+181000).length,0);
+});

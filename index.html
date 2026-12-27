@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<link rel="preload" as="script" href="tiles/1/2_0.js?v=2a495c3b96b5">
-<link rel="preload" as="script" href="tiles/1/1_0.js?v=2a495c3b96b5">
+<link rel="preload" as="script" href="tiles/1/2_0.js?v=d17df85649b1">
+<link rel="preload" as="script" href="tiles/1/1_0.js?v=d17df85649b1">
 <title>San Francisco, right now</title>
 <style>
   :root { --ink: #1d2a3a; --soft: rgba(29, 42, 58, .66); --card: rgba(255, 255, 255, .9); }
@@ -165,7 +165,7 @@
   #trafficPanel .closed { --traffic:#863692; }
   #trafficPanel .partial::before { height: 4px; border: 0; background: repeating-linear-gradient(90deg,#863692 0 4px,transparent 4px 6px); }
   #trafficStatus { display: block; margin-top: 2px; font-size: 11px; }
-  #trafficInfo { position: absolute; bottom: 84px; left: 50%; transform: translateX(-50%);
+  #transitInfo, #trafficInfo { position: absolute; bottom: 84px; left: 50%; transform: translateX(-50%);
     padding: 7px 10px; pointer-events: none; width: max-content; max-width: calc(100% - 48px); }
   #closureInfo { position: fixed; bottom: max(78px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%);
     box-sizing: border-box; width: min(398px, calc(100vw - 26px)); z-index: 5; max-height: 42dvh; overflow: auto;
@@ -174,7 +174,7 @@
   #closureClose { float: right; width: 44px; height: 40px; cursor: pointer; background: transparent; border: 0; color: white; font-size: 23px; }
   #closureDetails { white-space: pre-line; padding: 10px 12px; line-height: 1.5; }
   #closureInfo small { display: block; padding: 0 12px 10px; }
-  #trafficPanel small { font-size: 11px; display: block; }
+  #trafficPanel small:not([hidden]) { font-size: 11px; display: block; }
 </style>
 </head>
 <body>
@@ -185,12 +185,13 @@
     <div id="loadingSource" aria-hidden="true"><strong>Satellite imagery</strong><small>NOAA GOES-18</small></div>
   </div>
 </div>
-<script async src="loading.js?v=2a495c3b96b5"></script>
+<script async src="loading.js?v=d17df85649b1"></script>
 <div id="stage"><canvas id="map"></canvas>
   <canvas id="trafficCars" hidden aria-hidden="true"></canvas>
   <div id="roadNames" aria-hidden="true" hidden></div>
   <div id="neighborhoodLabels" hidden></div>
   <img id="locationDot" src="location-pin.png" width="34" height="38" alt="Your location" hidden>
+  <output id="transitInfo" class="card" hidden></output>
   <output id="trafficInfo" class="card" hidden></output>
   <p id="locationStatus" class="card" role="status"></p>
 </div>
@@ -204,7 +205,7 @@
   <summary class="heading" aria-label="San Francisco map controls"><h1>San Francisco</h1></summary>
   <div class="observationHeading"><p id="now">&nbsp;</p><span class="views"><button class="view-button" type="button" id="trafficToggle" aria-controls="map trafficPanel" aria-pressed="false">Traffic</button><button class="view-button" type="button" id="streetNames" aria-controls="roadNames" aria-pressed="false">Street names</button><button class="view-button" type="button" id="neighborhoods" aria-controls="neighborhoodLabels" aria-pressed="false">Neighborhoods</button><button class="view-button" type="button" id="satellite" aria-controls="map" aria-pressed="false" hidden>Satellite</button><button class="view-button" type="button" id="radar" aria-controls="map" aria-pressed="false" hidden>Radar</button></span></div>
   <div id="trafficPanel" hidden>
-    <div><span class="slow">Under 25</span><span class="medium">25–49</span><span class="fast">50+ mph</span></div>
+    <div id="speedLegend" hidden><span class="slow">Under 25</span><span class="medium">25–49</span><span class="fast">50+ mph</span></div>
     <div id="closureLegend" hidden><span class="closed">Street closed</span><span class="partial">Lane closed</span></div>
     <small id="flowNote">Car colors show speed · Ivory means estimated</small>
     <small id="trafficHint" hidden></small>
@@ -244,7 +245,7 @@
 })();
 </script>
 <p id="credits" class="card">Map drawn from © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors and
-  <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Mapzen terrain tiles</a>. Fog and sun from NOAA GOES-18 scan files; rain from NOAA MRMS radar. Freeway colors show five-minute average speeds near <a href="https://pems.dot.ca.gov/">Caltrans PeMS</a> sensors, using the public District 4 feed via <a href="https://cors.dev/">cors.dev</a>. Some lanes may be estimated. By day, car colors show speed. At night, approaching cars show white headlights and receding cars show red taillights. Road colors still show speed. Clouds hide traffic below them. Animation scales with zoom and compensates for foreshortening. Cars on gray roads use estimates based on road type and speed limits. Car counts are illustrative. Tap a colored freeway for speeds or a purple street for permit details. On roads with current sensor readings, purple lines show street and lane closures from <a href="https://data.sf.gov/Transportation/Temporary-Street-Closures/8x25-yybr">SFMTA permits</a> in effect now. Actual closures may differ. Transit positions and Muni, SamTrans and Caltrain route lines from 511 SF Bay via Catenary Maps.
+  <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Mapzen terrain tiles</a>. Fog and sun from NOAA GOES-18 scan files; rain from NOAA MRMS radar. Freeway colors show five-minute average speeds near <a href="https://pems.dot.ca.gov/">Caltrans PeMS</a> sensors, using the public District 4 feed via <a href="https://cors.dev/">cors.dev</a>. Some lanes may be estimated. By day, car colors show speed. At night, approaching cars show white headlights and receding cars show red taillights. Road colors still show speed. Clouds hide traffic below them. Animation scales with zoom and compensates for foreshortening. Cars on gray roads use estimates based on road type and speed limits. Car counts are illustrative. Tap a colored freeway for speeds or a purple street for permit details. On roads with current sensor readings, purple lines show street and lane closures from <a href="https://data.sf.gov/Transportation/Temporary-Street-Closures/8x25-yybr">SFMTA permits</a> in effect now. Actual closures may differ. Tap a vehicle to see its route and destination. Transit positions and Muni, SamTrans, Caltrain, VTA and Mountain View shuttle routes from 511 SF Bay via Catenary Maps.
   Stop locations and routes from agency GTFS feeds via <a href="https://mobilitydatabase.org/">Mobility Database</a> and 511 via Catenary.
   Recent satellite files are read with <a href="https://github.com/usnistgov/h5wasm">NIST h5wasm</a>. Water glints follow <a href="https://tidesandcurrents.noaa.gov/noaacurrents/predictions.html?id=SFB1203_18">NOAA tidal-current predictions</a> interpolated between stations for the displayed time. Motion is exaggerated. Ocean Beach breakers follow the period and direction of swell measured by the <a href="https://cdip.ucsd.edu/m/products/sea_swell/?stn=142p1">Scripps San Francisco Bar buoy</a>. Crest spacing and nearshore bending are approximate. The fog layer requires a liquid cloud top at or below 1,500 m above sea level and a matching infrared or daylight signal. The map draws low clouds at an assumed height over the terrain.</p>
 <div id="zoom" class="control-panel" role="group" aria-label="Map navigation">
@@ -257,20 +258,20 @@
   <span id="src" class="card">&nbsp;</span>
   <span id="scenes" class="card"><button id="creditsBtn">Credits</button></span>
 </footer>
-<script>window.SFVER='2a495c3b96b5';</script>
-<script src="map-data.js?v=2a495c3b96b5"></script>
-<script src="tiles/manifest.js?v=2a495c3b96b5"></script>
-<script src="luts.js?v=2a495c3b96b5"></script>
-<script src="replay.js?v=2a495c3b96b5"></script>
-<script src="replay-rain.js?v=2a495c3b96b5"></script>
-<script src="recent-scans.js?v=2a495c3b96b5"></script>
-<script src="weather.js?v=2a495c3b96b5"></script>
-<script src="transit.js?v=2a495c3b96b5"></script>
-<script src="routes.js?v=2a495c3b96b5"></script>
-<script src="currents.js?v=2a495c3b96b5"></script>
-<script src="swell.js?v=2a495c3b96b5"></script>
-<script src="traffic.js?v=2a495c3b96b5"></script>
-<script src="render.js?v=2a495c3b96b5"></script>
-<script src="app.js?v=2a495c3b96b5"></script>
+<script>window.SFVER='d17df85649b1';</script>
+<script src="map-data.js?v=d17df85649b1"></script>
+<script src="tiles/manifest.js?v=d17df85649b1"></script>
+<script src="luts.js?v=d17df85649b1"></script>
+<script src="replay.js?v=d17df85649b1"></script>
+<script src="replay-rain.js?v=d17df85649b1"></script>
+<script src="recent-scans.js?v=d17df85649b1"></script>
+<script src="weather.js?v=d17df85649b1"></script>
+<script src="transit.js?v=d17df85649b1"></script>
+<script src="routes.js?v=d17df85649b1"></script>
+<script src="currents.js?v=d17df85649b1"></script>
+<script src="swell.js?v=d17df85649b1"></script>
+<script src="traffic.js?v=d17df85649b1"></script>
+<script src="render.js?v=d17df85649b1"></script>
+<script src="app.js?v=d17df85649b1"></script>
 </body>
 </html>

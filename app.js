@@ -92,7 +92,7 @@
   }
 
   const params = new URLSearchParams(location.search);
-  const openWithTraffic = params.get('traffic') === '1';
+  const trafficMode = params.get('traffic');
   let scene = params.get('scene') || '';
   const fixed = params.get('at');            // e.g. ?at=2026-07-04T07:30 (local) for testing the light
   const still = params.get('still');         // freeze the animation clock (screenshots)
@@ -249,7 +249,10 @@
 
   // ---- frame loop ---------------------------------------------------------------------------
   let last = 0, lastInput = 0, lastSkyKey = '';
-  let trafficOn = openWithTraffic, trafficActive = false;
+  let trafficOn = trafficMode !== '0', trafficActive = false;
+  // Preserve the closer framing of old ?traffic=1 links. A normal visit
+  // keeps the original SF overview, even as live data and history load.
+  let focusTraffic = trafficMode === '1' && !params.has('ll');
   let overview, trafficView;
   function sameView(view) {
     return view && Math.hypot(view.x-R.cam.x,view.y-R.cam.y)<1e-6 && view.z===R.cam.z;
@@ -262,12 +265,13 @@
     const visible = live && trafficOn;
     button.setAttribute('aria-pressed', String(visible));
     $('trafficPanel').hidden = !visible;
+    if (!live) selectTransit(null);
     if (trafficActive === visible) return;
     trafficActive = visible;
     if (visible) {
       // Only reframe an untouched overview. Preserve a chosen location,
       // including deep links and pans made while traffic is enabled.
-      if (sameView(overview)) {
+      if (focusTraffic && sameView(overview)) {
         const narrow=stage.clientWidth<650;
         const [u,v]=R.llToUV(37.761,narrow ? -122.412 : -122.435);
         const scale=narrow ? 4.6 : Math.max(3.5,stage.clientWidth/300);
@@ -275,6 +279,7 @@
         R.setView(SFMAP.OX+(u-v)*4,SFMAP.TOP+(u+v)*2-lift,scale*(window.devicePixelRatio||1));
         trafficView={...R.cam};
       }
+      focusTraffic = false;
       window.SFTraffic.start();
     } else {
       window.SFTraffic.stop();
@@ -350,14 +355,26 @@
       pinch = d; moved = 99;
     }
   });
+  function selectTransit(vehicle) {
+    const info = $('transitInfo');
+    const route = vehicle?.route;
+    const selected = route && route !== R.routes.only;
+    R.routes.only = selected ? route : null;
+    info.hidden = !selected;
+    if (selected) {
+      window.SFTraffic?.dismiss();
+      info.textContent = [vehicle.title, vehicle.headsign].filter(Boolean).join(' → ');
+    }
+  }
   const up = ev => {
     const p = pts.get(ev.pointerId);
     pts.delete(ev.pointerId); pinch = 0;
     if (!pts.size) stage.classList.remove('drag');
     if (p && ev.type === 'pointerup' && moved < 6 && !mode) {
-      if (trafficActive && window.SFTraffic.inspect(p[0], p[1])) return;
+      if (!current?.live || mode || historyOpen) return;
       const {vehicle} = R.pick(p[0], p[1]);
-      R.routes.only = vehicle && vehicle.route !== R.routes.only ? vehicle.route : null;
+      selectTransit(vehicle);
+      if (!vehicle && trafficActive) window.SFTraffic.inspect(p[0], p[1]);
     }
   };
   stage.addEventListener('pointerup', up);
@@ -415,7 +432,8 @@
     if (ev.target === $('scrub') || speedSelect) return;
     const step = 40 * (window.devicePixelRatio || 1) / R.cam.z, k = ev.key;
     lastInput = performance.now();
-    if (k === '+' || k === '=') R.zoomAt(stage.clientWidth / 2, stage.clientHeight / 2, 1.5);
+    if (k === 'Escape') selectTransit(null);
+    else if (k === '+' || k === '=') R.zoomAt(stage.clientWidth / 2, stage.clientHeight / 2, 1.5);
     else if (k === '-') R.zoomAt(stage.clientWidth / 2, stage.clientHeight / 2, 1 / 1.5);
     else if (k === 'ArrowLeft') R.setView(R.cam.x - step, R.cam.y, R.cam.z);
     else if (k === 'ArrowRight') R.setView(R.cam.x + step, R.cam.y, R.cam.z);

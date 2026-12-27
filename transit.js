@@ -34,7 +34,7 @@
   const MARGIN_DEG = 0.02;        // keep a little beyond the map so vehicles glide in
   const DEFAULT_BOUNDS = { W: -122.530, E: -122.350, S: 37.700, N: 37.842 };
   const AGENCY = { AC: 'AC Transit', GG: 'Golden Gate Transit', GF: 'Golden Gate Ferry',
-    SM: 'SamTrans', SB: 'SF Bay Ferry', CT: 'Caltrain', PG: '' };
+    SC: 'VTA', MV: 'Mountain View', SM: 'SamTrans', SB: 'SF Bay Ferry', CT: 'Caltrain', PG: '' };
   const CABLE = { CA: 1, PH: 1, PM: 1 };
 
   const fleet = new Map();   // id -> { route, title, kind, heading, glide from/to/t0/dur, rx, ... }
@@ -71,6 +71,7 @@
   // Muni: "N Judah". Other agencies: "Golden Gate Transit 101", "SF Bay Ferry Vallejo".
   function titleOf(agency, tag, info) {
     const long = nice(String((info && info.route_long_name) || ''));
+    if (agency === 'SC') return 'VTA ' + tag;
     if (agency === 'SF') return long ? tag + ' ' + long : tag;
     const name = info && info.route_type !== 3 && long ? long : tag;
     return ((AGENCY[agency] === undefined ? agency : AGENCY[agency]) + ' ' + name).trim();
@@ -127,7 +128,7 @@
       } // else: same reported spot, so any glide in progress carries on undisturbed
       if (typeof p.bearing === 'number') v.heading = ((p.bearing % 360) + 360) % 360;
       v.cat = cat; v.route = agency === 'SF' ? tag : routeId; v.title = titleOf(agency, tag, info);
-      v.kind = kindOf(agency, tag, e.route_type, vehicleId);
+      v.kind = kindOf(agency, tag, e.route_type ?? info?.route_type, vehicleId);
       v.headsign = e.trip.trip_headsign || ''; v.dir = e.trip.direction_id ? 1 : 0;
       // Assigned to a trip but not yet at its first stop: pulling out of the yard or running empty to the terminal.
       v.toStart = e.current_stop_sequence === 1 && e.current_status !== 1;   // 1 = stopped at that stop

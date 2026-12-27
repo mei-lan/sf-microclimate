@@ -54,7 +54,7 @@ test('draw slowest last at low zoom, excluding missing, invalid and stale observ
   assert.equal(traffic.speeds(sample,roads,now-8*60000).length,0);
 });
 
-test('traffic is opt-in, uses one map, and ignores late requests after closing',async()=>{
+test('the traffic module waits for start and ignores late requests after closing',async()=>{
   const requests=[];
   let resolve;
   const pending=new Promise(done=>{resolve=done;});
@@ -89,6 +89,7 @@ test('road speed remains visible when permits fail, and tap separates directions
   traffic.start();
   await settle();
   assert.equal(traffic.lines.length,2);
+  assert.equal(controls.speedLegend.hidden,false);
   assert.match(controls.trafficStatus.textContent,/Caltrans.*Closures unavailable/);
   assert.ok(traffic.inspect(-122.47,37.775));
   assert.match(controls.trafficInfo.textContent,/CA 1.*NB 23 mph.*SB 64 mph/);
@@ -354,6 +355,8 @@ test('night lights follow the road bearing, switch on reversal, and disappear un
   controls.trafficCars.getContext=()=>ctx;
   traffic.start();
   await settle();
+  assert.match(controls.trafficStatus.textContent,/Estimated speeds/);
+  assert.ok(controls.speedLegend.hidden && controls.trafficHint.hidden);
   const directions=[];
   traffic.flow(0,7,0,0,390,844,(x,y,dx,dy,mph,major,alpha,band,approaching)=>{
     assert.equal(approaching,dx>0);

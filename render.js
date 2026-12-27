@@ -787,11 +787,11 @@
     const u=Math.floor((b+a)/2), v=Math.floor((b-a)/2);
     return u>=0 && v>=0 && u<NC && v<NC && cloudCover[v*NC+u]>0;
   }
-  function coveredGround(x,y) {
+  function coveredGround(x,y,includeHigh=true) {
     if (x<0 || x>=bw || y<0 || y>=bh+ext) return false;
     const k=y*bw+x;
     if (anyFog && topH[k]>=0) return true;
-    return hasCloudLayer && (gbuf[k]&255)<ALT*S && highCloud(x,y);
+    return includeHigh && hasCloudLayer && (gbuf[k]&255)<ALT*S && highCloud(x,y);
   }
   function coveredRoad(u,v) {
     if (u<0 || v<0 || u>=NC || v>=NC) return true;
@@ -808,11 +808,13 @@
   function prepareCover() {
     coverReady=anyFog || hasCloudLayer;
     if (!coverReady) return;
+    // Bit 1 hides everything in fog. Bit 2 clips traffic lights and roads.
+    // The translucent high sheet itself tints transit when drawn last.
     if (!anyFog) fmask.fill(0);
     if (hasCloudLayer) {
       for (let y=0;y<bh;y++) for (let x=0;x<bw;x++) {
         const k=y*bw+x;
-        if (hbuf[k]<ALT*S && highCloud(x,y+ALT*S)) fmask[k]=1;
+        if (hbuf[k]<ALT*S && highCloud(x,y+ALT*S)) fmask[k]|=2;
       }
     }
     if (!window.SFTraffic?.active) return;
@@ -821,7 +823,7 @@
       coverImage=coverCtx.createImageData(bw,bh);
     }
     const pixels=coverImage.data;
-    for (let i=0;i<fmask.length;i++) pixels[4*i+3]=255*fmask[i];
+    for (let i=0;i<fmask.length;i++) pixels[4*i+3]=fmask[i] ? 255 : 0;
     coverCtx.putImageData(coverImage,0,0);
   }
   function maskTraffic(pen) {
@@ -917,6 +919,7 @@
 
   // ---- transit ---------------------------------------------------------------------------------------------------
   const VCOL = {   // roof, body, dot colour for the whole-city view
+    vta: [[242,252,255], [18,114,183], [52,192,255]],
     bus: [[250, 248, 242], [216, 54, 47], [224, 60, 50]], trolley: [[250, 248, 242], [216, 54, 47], [224, 60, 50]],
     lrv: [[200, 48, 44], [208, 214, 222], [255, 255, 255]], streetcar: [[246, 236, 200], [62, 134, 92], [70, 170, 110]],
     cablecar: [[240, 206, 110], [128, 40, 44], [250, 200, 70]], other: [[250, 250, 250], [70, 110, 180], [120, 150, 220]],
@@ -946,6 +949,7 @@
   /* One path onto the picture. dash > 0 draws it dotted: `dash` steps on, `dash` steps off. */
   function strokeLine(out, l, c, thick, dash, offset = 0, alpha = .82, hit = null, traffic = false) {
     const OXs = OX1 * S, TOPs = TOP1 * S, tol = hideTol(), rows = bh + ext;
+    const road = traffic || !!hit, coverBits = road ? 3 : 1;
     let px = 0, py = 0, n = 0;
     for (let i = 0; i < l.length; i += 2) {
       const x = Math.round(OXs + (l[i] - l[i + 1]) * 4 * S) - ax0, y = Math.round(TOPs + (l[i] + l[i + 1]) * 2 * S) - ay0;
@@ -954,13 +958,13 @@
         let dx = Math.abs(x - px), dy = Math.abs(y - py), sx = px < x ? 1 : -1, sy = py < y ? 1 : -1, err = dx - dy, qx = px, qy = py;
         for (let guard = 0; guard < 6000; guard++) {
           if (qx >= 0 && qy >= 0 && qx < bw && qy < rows && !(dash && (n % (2 * dash)) >= dash)
-              && !(coverReady && coveredGround(qx,qy)) && gbuf[qy*bw+qx]>=0) {
+              && !(coverReady && coveredGround(qx,qy,road)) && gbuf[qy*bw+qx]>=0) {
             const g0 = gbuf[qy * bw + qx], s0 = g0 < 0 ? 0 : g0 & 255;
             for (let w = 0; w < thick; w++) {
               const yy = qy - s0 - w + offset;
               if (yy < 0 || yy >= bh) continue;
               const k = yy * bw + qx;
-              if (coverReady && fmask[k]) continue;
+              if (coverReady && (fmask[k] & coverBits)) continue;
               const behind=hbuf[k] > s0 + ((mbuf[k] & 16) ? 0 : tol);
               if (behind && !traffic && !hit) continue;
               const opacity=behind && traffic ? alpha*.68 : alpha;
@@ -1039,13 +1043,18 @@
     return () => { for (const line of lines) if (!line.route) paint(line); };
   }
   function drawRoutes(out, list) {
-    if (!routeState.on && !routeState.only) return;
+    // Sparse South Bay service is hard to spot from the overview. Trace
+    // just the lines with live vehicles until the user chooses a route.
+    const overview = !routeState.on && !routeState.only;
+    if (overview) list = list.filter(v => /^(SC|MV):/.test(v.route));
+    if (!list.length) return;
+    const alpha = overview ? .52 : .82;
     const active = new Set(list.map(q => q.route)), thick = S === 4 && routeState.only ? 2 : 1;
     markAlts(list);
     for (const [id, r] of Object.entries(routeLines)) {
       if (routeState.only ? id !== routeState.only : !active.has(id)) continue;
-      for (const l of r.lines) strokeLine(out, l, r.rgb, thick, 0);
-      for (const a of r.alts) if (a.on === frameNo) strokeLine(out, a.line, r.rgb, thick, S === 4 ? 2 : 1);
+      for (const l of r.lines) strokeLine(out, l, r.rgb, thick, 0, 0, alpha);
+      for (const a of r.alts) if (a.on === frameNo) strokeLine(out, a.line, r.rgb, thick, S === 4 ? 2 : 1, 0, alpha);
     }
   }
   // The moving car canvas sits above the map. Keep the original transit
@@ -1075,14 +1084,14 @@
       const X = Math.round(OXs + (u - v) * 4 * S), gl = Math.round((u + v) * 2 * S);
       const bx = X - ax0, by = gl + TOPs - ay0;
       if (bx < -8 || by < 0 || bx >= bw + 8 || by >= bh + ext) continue;
-      if (coveredRoad(u,v)) continue;
+      if (anyFog && coveredGround(bx,by,false)) continue;
       const gk = by * bw + clamp(bx, 0, bw - 1), s = gbuf[gk] < 0 ? 0 : gbuf[gk] & 255;
-      const sy = by - s, pal = VCOL[vh.kind] || VCOL.other;
-      if (sy < 0 || sy >= bh || (coverReady && fmask[sy*bw+bx])) continue;
+      const sy = by - s, pal = vh.route.startsWith('SC:') ? VCOL.vta : VCOL[vh.kind] || VCOL.other;
+      if (sy < 0 || sy >= bh || (anyFog && (fmask[sy*bw+bx] & 1))) continue;
       const behind = (x, y) => {
         if (x < 0 || y < 0 || x >= bw || y >= bh) return false;
         const k = y * bw + x;
-        return (coverReady && fmask[k]) || hbuf[k] > s + (sy - y) + ((mbuf[k] & 16) ? 0 : tol);           // something tall stands in front of it
+        return (anyFog && (fmask[k] & 1)) || hbuf[k] > s + (sy - y) + ((mbuf[k] & 16) ? 0 : tol);           // something tall stands in front of it
       };
       // mostly behind a building: leave it out rather than draw a sliver
       let hid = 0;
@@ -1150,9 +1159,12 @@
   /* What is under a point of the canvas box (CSS px): the ground position, and a vehicle if one is close. */
   function pick(cx, cy) {
     const [mx, my] = toMap(cx, cy);
-    let best = null, bd = Math.max(2.5, 14 / cam.z);
+    let best = null, bd = 12 * dpr / cam.z;
     for (const d of drawn) {
-      const dd = Math.hypot(d.x - mx, d.y - my);
+      // Test against the visible sprite, including the roof at street zoom.
+      const halfWidth = S===4 ? (d.v.kind==='lrv' ? 6 : 4)/S : S===2 ? 1/S : 0;
+      const height = S===1 ? 0 : 1;
+      const dd = Math.hypot(Math.max(0,Math.abs(d.x-mx)-halfWidth), my-clamp(my,d.y-height,d.y));
       if (dd < bd) { bd = dd; best = d.v; }
     }
     // undo the terrain lift: step down until the ground under the pixel matches
