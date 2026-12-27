@@ -62,7 +62,7 @@
   // is not a reliable signal.
   function kindOf(agency, tag, routeType, vehicleId) {
     if (routeType === 5 || (agency === 'SF' && CABLE[tag])) return 'cablecar';
-    if (routeType === 0 || routeType === 1) return agency === 'SF' && tag === 'F' ? 'streetcar' : 'lrv';
+    if (agency === 'CT' || routeType === 0 || routeType === 1) return agency === 'SF' && tag === 'F' ? 'streetcar' : 'lrv';
     if (routeType !== 3) return 'other'; // ferries, Caltrain
     const n = agency === 'SF' ? parseInt(vehicleId, 10) : 0;
     return (n >= 5701 && n <= 5899) || (n >= 7201 && n <= 7299) ? 'trolley' : 'bus';

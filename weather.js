@@ -17,7 +17,7 @@
 (function () {
   'use strict';
   const M = window.SFMAP, LUT = window.SFLUT;
-  const WG = 54;                       // weather cells per side (about 440 m)
+  const WG = M.NC / 2;                       // weather cells per side (about 440 m)
   const Z = 10;
   const TILES = 'https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/';
   const STAMP = 'https://mesonet.agron.iastate.edu/data/gis/images/';
@@ -499,7 +499,7 @@
   }
 
   function nativeFrame(bands, radar, time, tsObs, when, live, cloudTop) {
-    const sample = band => (lat,lon) => band[cropIndex(lat,lon,270,270)];
+    const sample = band => (lat,lon) => band[cropIndex(lat,lon,WG*5,WG*5)];
     return weatherFrame(sample(bands[0]), sample(bands[1]), sample(bands[2]), radar, time, tsObs, when, live, cloudTop);
   }
 
@@ -565,7 +565,10 @@
   async function archivedRadar(entry) {
     if (entry.echo && entry.radar) {
       const echo = Float32Array.from(atob(entry.echo), c => c.charCodeAt(0) ? (c.charCodeAt(0)-65)/2 : NO_ECHO);
-      return mrmsGrid(M, echo, -12263, 3789, 29, 24, new Date(entry.radar));
+      const west = Math.floor(M.W * 100 + 1e-6) - 1, north = Math.ceil(M.N * 100 - 1e-6) + 1;
+      const nx = Math.ceil(M.E * 100 - 1e-6) + 1 - west, ny = north - Math.floor(M.S * 100 + 1e-6) + 1;
+      if (echo.length !== nx*ny) throw Error('Radar crop does not cover this map');
+      return mrmsGrid(M, echo, west, north, nx, ny, new Date(entry.radar));
     }
     if (entry.direct && entry.radar) {
       if (!replayRadar.has(entry.radar)) {
@@ -598,6 +601,7 @@
     return window.SFRECENT.readCloudTop(entry).catch(()=>null);
   }
   async function archiveFrame(entry) {
+    if (!entry.direct && entry.grid !== WG) throw Error('Satellite crop does not cover this map');
     const [radar, cloudTop, imagery] = await Promise.all([
       archivedRadar(entry), archivedCloudTop(entry),
       entry.direct ? window.SFRECENT.readBands(entry) : loadImage('data:image/png;base64,' + entry.bands),
@@ -677,5 +681,5 @@
              time: new Date(r.when), tSat: new Date(r.when), tRadar: null, live: false, replay: true };
   }
 
-  window.SFWX = { WG, CFG, RADAR, classify, scanMotion, sun, fetchLive, fetchRadar, archiveFrame, demo, replay, cityReplayGrid, tileXY };
+  window.SFWX = { WG, CFG, RADAR, classify, scanMotion, sun, fetchLive, fetchRadar, archivedRadar, archiveFrame, demo, replay, cityReplayGrid, tileXY };
 })();

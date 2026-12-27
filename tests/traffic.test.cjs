@@ -374,3 +374,14 @@ test('night lights follow the road bearing, switch on reversal, and disappear un
   assert.ok(paints.includes('#fff9e6') && !paints.includes('#ff4239'));
   assert.match(controls.flowNote.textContent,/speed/);
 });
+
+test('Peninsula freeway taps name state routes and interstates',async()=>{
+  for (const [route,name] of [['92','CA 92'],['380','I-380']]) {
+    const {traffic,controls}=fixture(async url=>url.includes('freeways.json')
+      ? response({1:[route+'E',road],2:[route+'W',road]}) : response([]));
+    traffic.start();
+    await settle();
+    assert.ok(traffic.inspect(-122.47,37.775));
+    assert.equal(controls.trafficInfo.textContent,name+' · EB 23 mph · WB 64 mph');
+  }
+});

@@ -20,6 +20,26 @@
   const citywidePlaces = [['Pacific Ocean', 37.765, -122.583], ['Ocean Beach', 37.758, -122.510], ['Sunset', 37.753, -122.490], ['Richmond', 37.779, -122.490], ['Downtown', 37.783, -122.397],
     ['Mission', 37.757, -122.418], ['Bayview', 37.730, -122.388]];
 
+  const peninsulaPlaces = [
+    ['Palo Alto', 37.444, -122.160], ['San Mateo', 37.565, -122.324],
+    ['South San Francisco', 37.655, -122.407], ['Redwood City', 37.486, -122.232],
+    ['Daly City', 37.687, -122.470], ['SFO', 37.616, -122.386],
+    ['Half Moon Bay', 37.464, -122.429], ['Pacifica', 37.610, -122.493],
+    ['San Bruno', 37.630, -122.412], ['Millbrae', 37.600, -122.390],
+    ['Burlingame', 37.579, -122.346], ['Foster City', 37.558, -122.271],
+    ['Belmont', 37.521, -122.275], ['San Carlos', 37.505, -122.261],
+    ['Menlo Park', 37.453, -122.182], ['Stanford', 37.427, -122.170],
+    ['East Palo Alto', 37.468, -122.140], ['Mountain View', 37.394, -122.079],
+    ['Oakland', 37.804, -122.271], ['Alameda', 37.765, -122.244],
+    ['Hayward', 37.669, -122.082], ['Fremont', 37.548, -121.989],
+  ];
+  citywidePlaces.push(...peninsulaPlaces);
+  nearbyPlaces.push(...peninsulaPlaces, ['Brisbane', 37.681, -122.401],
+    ['Colma', 37.676, -122.459], ['Hillsborough', 37.575, -122.380],
+    ['San Carlos Airport', 37.512, -122.249], ['Atherton', 37.462, -122.198],
+    ['Woodside', 37.429, -122.254], ['Portola Valley', 37.385, -122.235],
+    ['San Antonio', 37.407, -122.107], ['California Avenue', 37.428, -122.143]);
+
   const neighborhoodLayer = $('neighborhoodLabels');
   const neighborhoodToggle = $('neighborhoods');
   const placeLabels = [];
@@ -150,9 +170,11 @@
   }
 
   /* A stored real radar frame. Radar says nothing about cloud, so the sky is simply drawn overcast. */
-  function rainReplay() {
+  async function rainReplay() {
     const r = window.SFREPLAY_RAIN, n = WX.WG * WX.WG, when = new Date(r.when);
-    return { WG: WX.WG, fog: new Float32Array(n), cloud: new Float32Array(n).fill(0.8), rain: WX.cityReplayGrid(r.rain),
+    const radar = await WX.archivedRadar(r);
+    return { WG: WX.WG, fog: new Float32Array(n), cloud: new Float32Array(n).fill(0.8), rain: radar.rain,
+             radarImage: radar.image, radarSource: radar.source,
              time: when, tSat: null, tRadar: when, live: false, replay: true, radarOnly: true };
   }
 
@@ -181,7 +203,7 @@
     refreshing = true;
     try {
       const w = scene === 'replay' ? Object.assign(await WX.archiveFrame(window.SFREPLAY), {archived:false, replay:true})
-        : scene === 'rainreplay' ? rainReplay()
+        : scene === 'rainreplay' ? await rainReplay()
         : scene === 'night' ? WX.demo('clear', clock())
         : scene ? WX.demo(scene, clock()) : await WX.fetchLive(liveFrame ? null : scan => {
           rendererReady.then(ok => { if (ok && current?.pending && !historyOpen) showFrame(scan); });
@@ -230,7 +252,7 @@
   let trafficOn = openWithTraffic, trafficActive = false;
   let overview, trafficView;
   function sameView(view) {
-    return view && view.x===R.cam.x && view.y===R.cam.y && view.z===R.cam.z;
+    return view && Math.hypot(view.x-R.cam.x,view.y-R.cam.y)<1e-6 && view.z===R.cam.z;
   }
   function syncTraffic() {
     const live = !!current?.live && !historyOpen && !mode;
@@ -320,7 +342,8 @@
     const dpr = window.devicePixelRatio || 1;
     if (pts.size === 1) {
       moved += Math.abs(p[0] - old[0]) + Math.abs(p[1] - old[1]);
-      R.setView(R.cam.x - (p[0] - old[0]) * dpr / R.cam.z, R.cam.y - (p[1] - old[1]) * dpr / R.cam.z, R.cam.z);
+      const dx = (old[0] - p[0]) * dpr / R.cam.z, dy = (old[1] - p[1]) * dpr / R.cam.z;
+      pan(dx, dy, ev.pointerType === 'touch' && Math.abs(dx) < Math.abs(dy) * .35);
     } else if (pts.size === 2) {
       const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]);
       if (pinch) R.zoomAt((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, d / pinch);
@@ -339,11 +362,38 @@
   };
   stage.addEventListener('pointerup', up);
   stage.addEventListener('pointercancel', up);
+  // The isometric map bends left from the Mission toward SFO. On a narrow
+  // traffic view, keep a vertical scroll on the Peninsula. Dragging or
+  // scrolling sideways always gives direct control back to the user.
+  function corridorX(y) {
+    let last = trafficView;
+    for (const [lat,lon] of [[37.655,-122.407], [37.565,-122.324], [37.444,-122.160]]) {
+      const [u,v] = R.llToUV(lat,lon);
+      const x1 = SFMAP.OX + 4*(u-v), y1 = SFMAP.TOP + 2*(u+v);
+      if (y <= y1) return last.x + (x1-last.x) * Math.max(0,(y-last.y)/(y1-last.y));
+      last = {x:x1,y:y1};
+    }
+    return last.x;
+  }
+  function pan(dx,dy,vertical) {
+    const y = R.cam.y + dy;
+    const follow = vertical && trafficView && R.cam.z === trafficView.z &&
+      Math.abs(R.cam.x - corridorX(R.cam.y)) < 0.01;
+    R.setView(follow ? corridorX(y) : R.cam.x + dx, y, R.cam.z);
+  }
   stage.addEventListener('wheel', ev => {
     ev.preventDefault();
     lastInput = performance.now();
-    const p = local(ev);
-    R.zoomAt(p[0], p[1], Math.exp(-ev.deltaY * (ev.ctrlKey ? 0.01 : 0.0022)));
+    if (ev.ctrlKey || ev.metaKey) {
+      const p = local(ev);
+      R.zoomAt(p[0], p[1], Math.exp(-ev.deltaY * 0.01));
+      return;
+    }
+    const unit = ev.deltaMode === 1 ? 16 : ev.deltaMode === 2 ? stage.clientHeight : 1;
+    const scale = unit * (window.devicePixelRatio || 1) / R.cam.z;
+    const horizontal = ev.shiftKey && !ev.deltaX;
+    pan((horizontal ? ev.deltaY : ev.deltaX) * scale, horizontal ? 0 : ev.deltaY * scale,
+        !horizontal && !ev.deltaX);
   }, { passive: false });
   stage.addEventListener('dblclick', ev => { const p = local(ev); lastInput = performance.now(); R.zoomAt(p[0], p[1], 2); });
   window.addEventListener('keydown', ev => {
@@ -398,7 +448,7 @@
     navigator.geolocation.getCurrentPosition(({coords}) => {
       const {latitude, longitude} = coords;
       if (longitude < SFMAP.W || longitude > SFMAP.E || latitude < SFMAP.S || latitude > SFMAP.N) {
-        locationMessage('Your location is outside this San Francisco map.');
+        locationMessage('Your location is outside the map.');
         return;
       }
       userPosition = [latitude, longitude];
@@ -697,7 +747,8 @@
       const index = await readJSON('rapid/index.json');
       if (index.version !== 1) throw Error('Unknown archive format');
       const start = Date.now() - historyWindow;
-      published = index.hours.flatMap(h => h.slots.map(slot => ({
+      // Let the direct NOAA reader fill any hour still cropped to the old map.
+      published = (window.SFMAP && index.grid !== WX.WG ? [] : index.hours).flatMap(h => h.slots.map(slot => ({
         slot, ms: Date.parse(slot), path: 'rapid/' + h.hour + '.json?v=' + h.version,
       }))).filter(ref => ref.ms >= start).sort((a,b) => a.ms - b.ms);
       const paths = new Set(published.map(ref => ref.path));

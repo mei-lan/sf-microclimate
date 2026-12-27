@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<link rel="preload" as="script" href="tiles/1/0_0.js?v=239ae9556677">
-<link rel="preload" as="script" href="tiles/1/1_0.js?v=239ae9556677">
+<link rel="preload" as="script" href="tiles/1/2_0.js?v=2a495c3b96b5">
+<link rel="preload" as="script" href="tiles/1/1_0.js?v=2a495c3b96b5">
 <title>San Francisco, right now</title>
 <style>
   :root { --ink: #1d2a3a; --soft: rgba(29, 42, 58, .66); --card: rgba(255, 255, 255, .9); }
@@ -185,7 +185,7 @@
     <div id="loadingSource" aria-hidden="true"><strong>Satellite imagery</strong><small>NOAA GOES-18</small></div>
   </div>
 </div>
-<script async src="loading.js"></script>
+<script async src="loading.js?v=2a495c3b96b5"></script>
 <div id="stage"><canvas id="map"></canvas>
   <canvas id="trafficCars" hidden aria-hidden="true"></canvas>
   <div id="roadNames" aria-hidden="true" hidden></div>
@@ -244,7 +244,7 @@
 })();
 </script>
 <p id="credits" class="card">Map drawn from © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors and
-  <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Mapzen terrain tiles</a>. Fog and sun from NOAA GOES-18 scan files; rain from NOAA MRMS radar. Freeway colors show five-minute average speeds near <a href="https://pems.dot.ca.gov/">Caltrans PeMS</a> sensors, using the public District 4 feed via <a href="https://cors.dev/">cors.dev</a>. Some lanes may be estimated. By day, car colors show speed. At night, approaching cars show white headlights and receding cars show red taillights. Road colors still show speed. Clouds hide traffic below them. Animation scales with zoom and compensates for foreshortening. Cars on gray roads use estimates based on road type and speed limits. Car counts are illustrative. Tap a colored freeway for speeds or a purple street for permit details. On roads with current sensor readings, purple lines show street and lane closures from <a href="https://data.sf.gov/Transportation/Temporary-Street-Closures/8x25-yybr">SFMTA permits</a> in effect now. Actual closures may differ. Transit positions and Muni route lines from 511 SF Bay via Catenary Maps.
+  <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Mapzen terrain tiles</a>. Fog and sun from NOAA GOES-18 scan files; rain from NOAA MRMS radar. Freeway colors show five-minute average speeds near <a href="https://pems.dot.ca.gov/">Caltrans PeMS</a> sensors, using the public District 4 feed via <a href="https://cors.dev/">cors.dev</a>. Some lanes may be estimated. By day, car colors show speed. At night, approaching cars show white headlights and receding cars show red taillights. Road colors still show speed. Clouds hide traffic below them. Animation scales with zoom and compensates for foreshortening. Cars on gray roads use estimates based on road type and speed limits. Car counts are illustrative. Tap a colored freeway for speeds or a purple street for permit details. On roads with current sensor readings, purple lines show street and lane closures from <a href="https://data.sf.gov/Transportation/Temporary-Street-Closures/8x25-yybr">SFMTA permits</a> in effect now. Actual closures may differ. Transit positions and Muni, SamTrans and Caltrain route lines from 511 SF Bay via Catenary Maps.
   Stop locations and routes from agency GTFS feeds via <a href="https://mobilitydatabase.org/">Mobility Database</a> and 511 via Catenary.
   Recent satellite files are read with <a href="https://github.com/usnistgov/h5wasm">NIST h5wasm</a>. Water glints follow <a href="https://tidesandcurrents.noaa.gov/noaacurrents/predictions.html?id=SFB1203_18">NOAA tidal-current predictions</a> interpolated between stations for the displayed time. Motion is exaggerated. Ocean Beach breakers follow the period and direction of swell measured by the <a href="https://cdip.ucsd.edu/m/products/sea_swell/?stn=142p1">Scripps San Francisco Bar buoy</a>. Crest spacing and nearshore bending are approximate. The fog layer requires a liquid cloud top at or below 1,500 m above sea level and a matching infrared or daylight signal. The map draws low clouds at an assumed height over the terrain.</p>
 <div id="zoom" class="control-panel" role="group" aria-label="Map navigation">
@@ -257,20 +257,20 @@
   <span id="src" class="card">&nbsp;</span>
   <span id="scenes" class="card"><button id="creditsBtn">Credits</button></span>
 </footer>
-<script>window.SFVER='239ae9556677';</script>
-<script src="map-data.js?v=bb03848b0a9c"></script>
-<script src="tiles/manifest.js?v=239ae9556677"></script>
-<script src="luts.js?v=239ae9556677"></script>
-<script src="replay.js?v=17d79d58fadd"></script>
-<script src="replay-rain.js?v=239ae9556677"></script>
-<script src="recent-scans.js?v=ab29f90db82c"></script>
-<script src="weather.js?v=a5e092cc31f3"></script>
-<script src="transit.js?v=239ae9556677"></script>
-<script src="routes.js?v=239ae9556677"></script>
-<script src="currents.js?v=210f1dd52e79"></script>
-<script src="swell.js?v=c3652e85fc1e"></script>
-<script src="traffic.js?v=a74a47816d15"></script>
-<script src="render.js?v=311a03049152"></script>
-<script src="app.js?v=b52d28692c65"></script>
+<script>window.SFVER='2a495c3b96b5';</script>
+<script src="map-data.js?v=2a495c3b96b5"></script>
+<script src="tiles/manifest.js?v=2a495c3b96b5"></script>
+<script src="luts.js?v=2a495c3b96b5"></script>
+<script src="replay.js?v=2a495c3b96b5"></script>
+<script src="replay-rain.js?v=2a495c3b96b5"></script>
+<script src="recent-scans.js?v=2a495c3b96b5"></script>
+<script src="weather.js?v=2a495c3b96b5"></script>
+<script src="transit.js?v=2a495c3b96b5"></script>
+<script src="routes.js?v=2a495c3b96b5"></script>
+<script src="currents.js?v=2a495c3b96b5"></script>
+<script src="swell.js?v=2a495c3b96b5"></script>
+<script src="traffic.js?v=2a495c3b96b5"></script>
+<script src="render.js?v=2a495c3b96b5"></script>
+<script src="app.js?v=2a495c3b96b5"></script>
 </body>
 </html>

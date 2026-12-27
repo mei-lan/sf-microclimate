@@ -1,7 +1,7 @@
 // Decode NOAA GOES ABI NetCDF in a worker. The numerical conversion and crop
 // match archive/build.py so fresh and published observations share one renderer.
 importScripts('vendor/h5wasm-0.10.3.js');
-const SIZE = 270;
+
 const offsets = new Map();
 // NOAA acquisition filenames are immutable. Keep only this and the previous UTC
 // hour of city crops, so reloading the map doesn't redownload whole satellite files.
@@ -47,7 +47,7 @@ async function cachedCrop(key, bounds, field, ArrayType, length, read) {
   }
   return values;
 }
-function grid(file, bounds, field = 'CMI', size = SIZE) {
+function grid(file, bounds, field, size) {
   const attr = (obj,key) => Number(obj.attrs[key].value);
   const proj = file.get('goes_imager_projection'), ax = file.get('x'), ay = file.get('y');
   const a=attr(proj,'semi_major_axis'), b=attr(proj,'semi_minor_axis');
@@ -111,7 +111,7 @@ async function rangeFile(FS,name,url,size) {
     return count;
   }};
 }
-async function readField(key, bytes, bounds, id, field) {
+async function readField(key, bytes, bounds, id, field, size) {
   const {FS}=await h5wasm.ready, name='/scan-'+id+'.nc';
   const url='https://noaa-goes18.s3.amazonaws.com/'+key;
   let file;
@@ -124,7 +124,7 @@ async function readField(key, bytes, bounds, id, field) {
     }
     file=new h5wasm.File(name,'r');
     const cloudProduct = field !== 'CMI';
-    const {map,slice}=grid(file,bounds,field,cloudProduct ? 54 : SIZE);
+    const {map,slice}=grid(file,bounds,field,size);
     const data=file.get(field), raw=data.slice(slice), attrs=data.attrs;
     const scale=Number(attrs.scale_factor?.value ?? 1), offset=Number(attrs.add_offset?.value ?? 0);
     const fill=Number(attrs._FillValue.value);
@@ -144,20 +144,20 @@ onmessage=async ({data})=>{
   try {
     if (data.header) {
       const flag = await cachedCrop(data.header.key, data.bounds, 'coverage', Uint8Array, 1,
-        async () => Uint8Array.of(await coversMap(data.header, data.bounds, data.id)));
+        async () => Uint8Array.of(await coversMap(data.header, data.bounds, data.id, data.grid*5)));
       postMessage({id:data.id,covered:!!flag[0]});
       return;
     }
     const fields=data.cloudTop ? ['Phase','HT'] : ['CMI','CMI','CMI'];
-    const size = data.cloudTop ? 54 : SIZE;
+    const size = data.grid * (data.cloudTop ? 1 : 5);
     const bands = await Promise.all(fields.map((field, i) =>
       cachedCrop(data.keys[i], data.bounds, field, Float32Array, size * size,
-        () => readField(data.keys[i], data.sizes?.[i], data.bounds, data.id + '-' + i, field))));
+        () => readField(data.keys[i], data.sizes?.[i], data.bounds, data.id + '-' + i, field, size))));
     postMessage({id:data.id,bands},bands.map(band=>band.buffer));
   } catch (err) { postMessage({id:data.id,error:String(err.message||err)}); }
 };
 
-async function coversMap(file,bounds,id) {
+async function coversMap(file,bounds,id,size) {
   const r=await fetch('https://noaa-goes18.s3.amazonaws.com/'+file.key,{
     headers:{Range:'bytes=0-65535'},signal:AbortSignal.timeout(10000)
   });
@@ -168,7 +168,7 @@ async function coversMap(file,bounds,id) {
   try {
     FS.truncate(name,file.size);
     h=new h5wasm.File(name,'r');
-    grid(h,bounds);
+    grid(h,bounds,'CMI',size);
     return true;
   } catch (e) { if (e.message==='Scan outside the map') return false; throw e; }
   finally { h?.close(); FS.unlink(name); }

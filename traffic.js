@@ -215,7 +215,12 @@ window.SFTraffic = (() => {
   }
   function drawRoads(zoom,draw) {
     if (!active || !network) return;
-    for (const road of network) if (visible(road,zoom)) draw(road);
+    const {x,y} = window.SFRENDER.cam;
+    const rx=(innerWidth/2+16)/zoom, ry=(innerHeight/2+16)/zoom;
+    for (const road of network) {
+      if (road.right<x-rx || road.left>x+rx || road.bottom<y-ry || road.top>y+ry) continue;
+      if (visible(road,zoom)) draw(road);
+    }
   }
   function flow(t,zoom,cx,cy,width,height,drawCar) {
     if (!active || !network) return;
@@ -497,6 +502,7 @@ window.SFTraffic = (() => {
   }
 
   async function read(url,signal,plain=false) {
+    if (window.SFVER && !url.startsWith('https:')) url += '?v=' + window.SFVER;
     const r = await fetch(url,{signal,credentials:'omit',referrerPolicy:'no-referrer'});
     if (!r.ok) throw Error('Traffic HTTP '+r.status);
     return plain ? r.text() : r.json();
@@ -589,7 +595,8 @@ window.SFTraffic = (() => {
     const matches = [...directions.values()].sort((a,b)=>a.distance-b.distance || a.route.localeCompare(b.route));
     if (!matches.length) return;
     const road = matches[0].route.slice(0,-1);
-    const name = {'1':'CA 1','101':'US 101','80':'I-80','280':'I-280'}[road];
+    const name = road==='101' ? 'US 101' :
+      (['80','238','280','380','580','680','880','980'].includes(road) ? 'I-' : 'CA ') + road;
     info.textContent = name+' · '+matches.filter(m=>m.route.slice(0,-1)===road)
       .map(m=>m.route.at(-1)+'B '+Math.round(m.mph)+' mph').join(' · ');
     info.hidden = false;

@@ -6,7 +6,7 @@ window.SFRECENT = (() => {
   let worker, nextId=0;
   function work(input) {
     if (!worker) {
-      worker=new Worker('scan-worker.js?v=17f6e96ee539');
+      worker=new Worker('scan-worker.js?v=peninsula1');
       worker.onmessage=({data})=>{
         const req=requests.get(data.id);
         if (!req) return;
@@ -19,7 +19,7 @@ window.SFRECENT = (() => {
       };
     }
     const id=++nextId;
-    return new Promise((resolve,reject)=>{ requests.set(id,{resolve,reject}); worker.postMessage({...input,bounds,id}); });
+    return new Promise((resolve,reject)=>{ requests.set(id,{resolve,reject}); worker.postMessage({...input,bounds,id,grid:M.NC/2}); });
   }
   const pad=n=>String(n).padStart(2,'0');
   async function files(base,prefix) {

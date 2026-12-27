@@ -1,7 +1,6 @@
 /* Pixel renderer with zoom and pan.
 
-   The map exists at three sizes: level 1 (the whole city in 576 px), level 4 and
-   level 8 (street level, 4608 px wide), each cut into 512 px tiles holding
+   The map exists at three sizes: overview, 2x and street detail at 4x, each cut into 512 px tiles holding
    colours plus a "meta" image: R = height of whatever is drawn at that pixel,
    G = material (low 4 bits), extra height bits (bits 4-5) and a water flag for
    the ground lattice (bit 7), B = terrain height of the ground lattice point
@@ -132,7 +131,9 @@
   }
 
   // ---- camera -------------------------------------------------------------------------
-  const cam = { x: W1 / 2, y: H1 / 2 + 6, z: 2 };       // centre in level-1 pixels, device px per level-1 px
+  // Home frames the original 108-cell SF square even as the grid grows southeast.
+  const cityCells = 108, homeY = TOP1 + 2 * cityCells - 8;
+  const cam = { x: OX1, y: homeY, z: 2 };       // centre in level-1 pixels, device px per level-1 px
   let canvas, ctx, vw = 800, vh = 600, dpr = 1;
   function attach(c) { canvas = c; ctx = c.getContext('2d'); resize(); }
   function resize() {
@@ -140,14 +141,17 @@
     const r = canvas.parentElement.getBoundingClientRect();
     vw = Math.max(50, Math.round(r.width * dpr)); vh = Math.max(50, Math.round(r.height * dpr));
   }
-  const fitZoom = () => Math.min(vw / (W1 + 18), vh / (H1 + 40));
+  const fitZoom = () => Math.min(vw / (8 * cityCells + 18), vh / (4 * cityCells + 92));
   function setView(x, y, z) {
     const zmin = fitZoom() * 0.8;
     cam.z = clamp(z, zmin, 48);
-    cam.x = clamp(x, 0, W1); cam.y = clamp(y, 10, H1);
+    // Keep the center on the diamond so a long swipe cannot lose the map.
+    cam.y = clamp(y, TOP1, TOP1 + M.GH);
+    const radius = 2 * Math.min(cam.y - TOP1, TOP1 + M.GH - cam.y);
+    cam.x = clamp(x, OX1 - radius, OX1 + radius);
   }
   function home() {
-    setView(W1 / 2, H1 / 2 + 6, fitZoom());
+    setView(OX1, homeY, fitZoom());
   }
   // One drawing (level 4); levels 2 and 1 are the same picture averaged down for the far views.
   // Use the sharpest copy whose pixels are at least one device pixel and that is not too many pixels to composite.
@@ -608,8 +612,8 @@
       if (depth === field || cells.length < 120) continue;
       const chosen = [primary];
       for (const peak of candidates) {
-        if (chosen.length >= Math.min(5, Math.ceil(cells.length/280))) break;
-        if (chosen.some(f => Math.hypot(peak.u-f.u,peak.v-f.v) < NC*0.23)) continue;
+        if (chosen.length >= Math.min(24, Math.ceil(cells.length/280))) break;
+        if (chosen.some(f => Math.hypot(peak.u-f.u,peak.v-f.v) < cityCells*0.23)) continue;
         // Additional faces belong to actual peaks, including weak, thin-cloud peaks.
         const {u,v,local} = peak;
         const surround = [[-5,0],[5,0],[0,-5],[0,5]].map(([dx,dy]) => sampleGrid(depth,u+dx,v+dy));
@@ -656,7 +660,7 @@
         // when patches split, merge, disappear, or a tracked point leaves its lobe.
         const old = sheetFaces.map(f => ({u:f.u+drift.x*dt*NC/WG,v:f.v+drift.y*dt*NC/WG}));
         for (const site of sites) {
-          let nearest = -1, distance = NC*0.20;
+          let nearest = -1, distance = cityCells*0.20;
           for (let i = 0; i < old.length; i++) {
             const {u,v} = old[i], x = Math.floor(u*WG/NC), y = Math.floor(v*WG/NC);
             if (x<1 || x>=WG-1 || y<1 || y>=WG-1 || labels[y*WG+x] !== site.id) continue;
@@ -1068,10 +1072,10 @@
       if (routeState.only && vh.route !== routeState.only) continue;
       const [u, v] = llToUV(vh.lat, vh.lon);
       if (u < 0 || v < 0 || u >= NC || v >= NC) continue;
-      if (coveredRoad(u,v)) continue;
       const X = Math.round(OXs + (u - v) * 4 * S), gl = Math.round((u + v) * 2 * S);
       const bx = X - ax0, by = gl + TOPs - ay0;
       if (bx < -8 || by < 0 || bx >= bw + 8 || by >= bh + ext) continue;
+      if (coveredRoad(u,v)) continue;
       const gk = by * bw + clamp(bx, 0, bw - 1), s = gbuf[gk] < 0 ? 0 : gbuf[gk] & 255;
       const sy = by - s, pal = VCOL[vh.kind] || VCOL.other;
       if (sy < 0 || sy >= bh || (coverReady && fmask[sy*bw+bx])) continue;

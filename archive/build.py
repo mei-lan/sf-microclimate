@@ -21,7 +21,8 @@ from grib_mrms import unpack, values
 
 GOES = 'https://noaa-goes18.s3.amazonaws.com/'
 MRMS = 'https://noaa-mrms-pds.s3.amazonaws.com/'
-W, E, S, N = -122.62, -122.35, 37.6645, 37.8775
+W, E, S, N = -122.62, -121.98, 37.37261111111111, 37.8775
+GRID = 128
 UTC = timezone.utc
 STEP = timedelta(minutes=5)
 def iso(t):
@@ -95,7 +96,7 @@ def satellite_band(key, size, channel, field="CMI"):
         p = f['goes_imager_projection'].attrs
         a, b, height, origin = (p[k].item() for k in ('semi_major_axis','semi_minor_axis',
                                      'perspective_point_height','longitude_of_projection_origin'))
-        width = 270 if field == "CMI" else 54
+        width = GRID * 5 if field == "CMI" else GRID
         frac = (np.arange(width) + 0.5) / width
         lat = np.radians(N - frac[:, None] * (N - S))
         delta = np.radians(W + frac[None, :] * (E - W) - origin)
@@ -157,7 +158,7 @@ def encode_bands(channels):
     buf = io.BytesIO()
     Image.fromarray(np.rint(np.clip(rgb,0,255)).astype('uint8')).save(buf,format='PNG')
     raw = np.stack([shortwave,longwave]).astype('<f4',copy=False).tobytes()
-    return dict(bands=base64.b64encode(buf.getvalue()).decode(),
+    return dict(grid=GRID, bands=base64.b64encode(buf.getvalue()).decode(),
                 thermal=base64.b64encode(gzip.compress(raw,compresslevel=6,mtime=0)).decode())
 
 
@@ -167,7 +168,7 @@ def radar_crop(key):
     g = unpack(gzip.decompress(request(MRMS + key)))
     assert g['ni'] == 7000 and g['nj'] == 3500 and abs(g['di']-.01)<1e-6
     image, decode = values(g)
-    w, n, nx, ny = -12263, 3789, 29, 24
+    w, n, nx, ny = -12263, 3789, 66, 53
     i = round((w/100+.005 - (g['lo1']-360 if g['lo1']>180 else g['lo1']))/g['di'])
     j = round((g['la1'] - (n/100-.005))/g['dj'])
     z = decode(np.asarray(image.crop((i,j,i+nx,j+ny))).astype(float))
@@ -223,7 +224,7 @@ def build(path):
     stop = now.replace(minute=now.minute // 5 * 5, second=0, microsecond=0)
     slots = [stop - i*STEP for i in range(288,-1,-1)]
     old = json.loads(path.read_text())['frames'] if path.exists() else []
-    frames = {r['slot']:r for r in old if iso(slots[0]) <= r['slot'] <= iso(stop)}
+    frames = {r['slot']:r for r in old if r.get('grid') == GRID and iso(slots[0]) <= r['slot'] <= iso(stop)}
     missing = [t for t in slots if iso(t) not in frames]
     if not missing:
         return

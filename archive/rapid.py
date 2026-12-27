@@ -8,7 +8,7 @@ from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from build import GOES, MRMS, UTC, OutsideMap, cloud_properties, encode_bands, iso, objects, radar_crop, satellite_band, station_observations
+from build import GRID, GOES, MRMS, UTC, OutsideMap, cloud_properties, encode_bands, iso, objects, radar_crop, satellite_band, station_observations
 
 MIN = timedelta(minutes=1)
 HOUR = timedelta(hours=1)
@@ -63,7 +63,7 @@ def archive(root, regional):
     start = stop - 24*HOUR
     hours = [start.replace(minute=0) + i*HOUR for i in range(25)]
     legacy = json.loads(regional.read_text())['frames'] if regional.exists() else []
-    echoes = {r['mrms']: r['echo'] for r in legacy}
+    echoes = {r['mrms']: r['echo'] for r in legacy if r.get('grid') == GRID}
     radar = {}
     for day in {start.date(), (start-6*MIN).date(), stop.date()}:
         for key, _ in objects(MRMS, 'CONUS/MergedBaseReflectivityQC_00.50/' + day.strftime('%Y%m%d') + '/'):
@@ -81,6 +81,8 @@ def archive(root, regional):
             path = root / (name + '.json')
             original = path.read_bytes() if path.exists() else b''
             data = json.loads(original) if original else {}
+            if data.get('grid') != GRID:
+                data = {}
             frames = data.get('frames', {})
             checked = set(data.get('checked', []))
             pending = {m for m in range(60) if start <= hour + m*MIN <= stop and m not in checked}
@@ -121,7 +123,7 @@ def archive(root, regional):
             for key in keys:
                 if key not in hour_echo:
                     hour_echo[key] = echoes[key]
-            payload = dict(checked=sorted(checked),frames=frames,echoes=hour_echo)
+            payload = dict(grid=GRID, checked=sorted(checked),frames=frames,echoes=hour_echo)
             encoded = json.dumps(payload, separators=(',', ':')).encode()
             digest = hashlib.sha256(encoded).hexdigest()[:12]
             if encoded != original:
@@ -130,7 +132,7 @@ def archive(root, regional):
             if slots:
                 manifest.append(dict(hour=name,version=digest,slots=slots))
             print(name, len(slots),'rapid scans;',len(checked),'minutes checked',flush=True)
-    save_json(root/'index.json',dict(version=1,hours=manifest))
+    save_json(root/'index.json',dict(version=1,grid=GRID,hours=manifest))
     retained = {h.strftime('%Y%m%dT%H.json') for h in hours}
     for path in root.glob('????????T??.json'):
         if path.name not in retained:
